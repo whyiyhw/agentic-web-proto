@@ -181,13 +181,14 @@ p { margin: 12px 0; text-wrap: pretty; }
   background: #f2e8d5 center / cover no-repeat;
 }
 .menu-item > * { grid-column: 2; }
-/* The pictures follow the roster order in script.js (App.AGENTS): Scout, Builder,
-   Reviewer, Publisher. They are square illustrations with the warm frame color baked
-   in, so they fill the rounded frame edge to edge. */
-.menu-item:nth-child(1)::before { background-image: url("img/agent-scout.webp"); }
-.menu-item:nth-child(2)::before { background-image: url("img/agent-builder.webp"); }
+/* The pictures follow the roster order in script.js (App.AGENTS): Builder, Publisher,
+   Reviewer, Recruiter. The Recruiter uses the radar picture (agent-scout.webp). They
+   are square illustrations with the warm frame color baked in, so they fill the
+   rounded frame edge to edge. */
+.menu-item:nth-child(1)::before { background-image: url("img/agent-builder.webp"); }
+.menu-item:nth-child(2)::before { background-image: url("img/agent-publisher.webp"); }
 .menu-item:nth-child(3)::before { background-image: url("img/agent-reviewer.webp"); }
-.menu-item:nth-child(4)::before { background-image: url("img/agent-publisher.webp"); }
+.menu-item:nth-child(4)::before { background-image: url("img/agent-scout.webp"); }
 .menu-item p { margin: 4px 0; }
 .item-heading, .item-actions, .cart-line, .total { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
 .item-heading h3 { font-family: var(--display); font-size: 1.3rem; font-weight: 600; }

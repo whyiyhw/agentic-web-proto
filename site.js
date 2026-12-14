@@ -4,6 +4,7 @@
 // reviewDetails() below uses App, the class the page script exports. This is the URL
 // index.html loads it from, so both share the one page object.
 import { App } from "./script.js";
+import { Hiring } from "./hiring.js";
 import { ChatFollow } from "./chat-follow.js";
 
 /**
@@ -17,13 +18,19 @@ export class AssistantMount {
   /**
    * The first chat message once the visitor has a key: what the assistant can do here.
    */
-  static GREETING = "I can tell you what each agent in the fleet does, queue tasks for them, move them along the delivery loop, hand finished work to the reviewer, and submit a demo dispatch job for the whole queue. Everything runs on this page.";
+  static GREETING = "I can queue tasks, have Builder draft each task's release card, send the card to the hired Reviewer site, verify its verdict on this page, and submit a demo dispatch job once every card passes. The hired Recruiter can look for more agent sites. You agree before anything goes to another site.";
 
   /**
    * The confirmation dialog's words for each irreversible action. Name each button after
    * what it does, so that "Cancel" never has two meanings.
    */
   static DIALOGS = {
+    "verify_release_card": {
+      title: "Send this card to the Reviewer?",
+      sentence: "This page will send the release card below to the hired Reviewer's site and record its verdict. No model is involved, and nothing else leaves this page.",
+      confirm: "Send to Reviewer",
+      decline: "Don't send",
+    },
     "submit_demo_job": {
       title: "Dispatch this demo job?",
       sentence: "We will submit this demo job for the tasks below. It changes this page's local demo state only: nothing is run, deployed or billed, and there are no real side effects. The queue clears into the receipt.",
@@ -122,6 +129,12 @@ export class AssistantMount {
     // A partner's action can have the same name as one of this page's. It gets the
     // runtime's dialog, which names the partner's origin, and this page's check never runs.
     const own = items.length === 1 && items[0].origin === pageOrigin;
+    // A locked dispatch gate opens no dialog. Returning true lets submit_demo_job run its
+    // own gate check, which changes nothing and tells the agent why; a false here would
+    // reach the agent only as "Customer declined".
+    if (own && items[0].action === "submit_demo_job" && !App.page.dispatchGate().ok) {
+      return true;
+    }
     if (own && Object.hasOwn(AssistantMount.DIALOGS, items[0].action)) {
       const content = AssistantMount.dialogContent(items[0]);
       if (content.refusal) {
@@ -235,11 +248,39 @@ export class AssistantMount {
     }
     // The dispatch plan only regroups these same lines by agent, so the dialog shows
     // them once. Each argument of the call has its own row.
+    const reviewer = Hiring.contractor("reviewer");
     return {
       "Job name": check.name,
       "Tasks dispatched": lines.join(" | "),
+      "Cards passed by": `${reviewer.origin} (rules ${reviewer.policyVersion})`,
       "Queue version": String(args.expectedVersion),
     };
+  }
+
+  /**
+   * Ask the visitor, in this page's own dialog, before the page sends a release card to
+   * the hired Reviewer (App.page.verifyCard). The runtime asks nothing before a write
+   * action, and the page's direct call to the Reviewer's bridge passes no consent card,
+   * so this dialog is the visitor's only say.
+   *
+   * :param taskId: The task the card belongs to.
+   * :param card: The exact card text that will be sent.
+   * :param reviewer: The current Reviewer, from Hiring.contractor("reviewer").
+   * :return: A promise of true when the visitor agrees.
+   */
+  static async confirmVerify(taskId, card, reviewer) {
+    const content = {
+      ...AssistantMount.DIALOGS.verify_release_card,
+      details: {
+        "Sent to": `${reviewer.origin} (${reviewer.name}, the hired Reviewer)`,
+        "Card": card,
+        "Task": taskId,
+      },
+      exact: `review_release_card on ${reviewer.bridgeUrl} (read)\n${JSON.stringify({card: card}, null, 2)}`,
+    };
+    const agreed = await new Promise(AssistantMount.openDialog.bind(null, content));
+    AssistantMount.keepFocusInChat();
+    return agreed;
   }
 
   /**

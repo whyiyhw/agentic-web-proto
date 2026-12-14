@@ -1,6 +1,15 @@
-// OPC Fleet Studio's page: the agent roster, the task queue, the demo job form and the
-// dispatch receipt. The page's own buttons and form, and the assistant (site-actions.js
-// and site.js), call the same methods on App.page, so both follow one set of rules.
+// OPC Fleet Studio's page: the agent roster, the task queue with each task's release
+// card, the demo job form and the dispatch receipt. The page's own buttons and form, and
+// the assistant (site-actions.js and site.js), call the same methods on App.page, so both
+// follow one set of rules.
+import { Hiring } from "./hiring.js";
+
+// The verdicts this page got by calling the current Reviewer's bridge itself, by task id:
+// {card, verdict, cardSha256, localSha256, policyVersion, reviewerOrigin}. Only
+// verifyCard() writes here, and only the dispatch gate reads it. It is not exported and
+// hangs off no object, so neither a model nor a script that edits task.review can change
+// what the gate sees. task.review is the copy the page and the assistant show.
+const directReviews = new Map();
 
 /**
  * Runs the OPC Fleet Studio page and keeps its state in page memory.
@@ -12,37 +21,47 @@
  */
 export class App {
   /**
-   * The agent roster. This is the data the assistant reads. Status is a demo state:
-   * "ready" or "busy".
+   * The roster. This is the data the assistant reads. network names the agent or link
+   * slot in opc_fleet_console.hocon that does the job. hired marks a position held by
+   * another site (hiring.js); tasks are assigned to this site's own agents only. Status
+   * is a demo state.
    */
   static AGENTS = [
-    {
-      id: "scout",
-      name: "Scout",
-      role: "Demand radar",
-      skill: "Reads GitHub signals, competition calls and trending needs, and writes up what is worth building.",
-      status: "ready",
-    },
     {
       id: "builder",
       name: "Builder",
       role: "Software construction",
-      skill: "Scaffolds apps, writes and refactors code, runs builds and fixes what breaks.",
+      skill: "Builds the work and drafts each task's release card: a title, one claim and its source.",
       status: "ready",
-    },
-    {
-      id: "reviewer",
-      name: "Reviewer",
-      role: "Independent review",
-      skill: "Reviews finished diffs with a second model and lists what to fix before shipping.",
-      status: "busy",
+      network: "release_builder",
+      hired: false,
     },
     {
       id: "publisher",
       name: "Publisher",
       role: "Distribution",
-      skill: "Turns finished work into blog posts, bilibili scripts and release notes.",
+      skill: "Turns a release card that passed review into a short release note or blog intro.",
       status: "ready",
+      network: "publisher_agent",
+      hired: false,
+    },
+    {
+      id: "reviewer",
+      name: "Reviewer",
+      role: "Hired site · release review",
+      skill: "Another site's agent network checks each release card. Only its verdict, fetched by this page, can unlock the dispatch.",
+      status: "hired",
+      network: "reviewer",
+      hired: true,
+    },
+    {
+      id: "recruiter",
+      name: "Recruiter",
+      role: "Hired site · finds agent sites",
+      skill: "Another site's agent network searches the open agentic web for sites to hire. It only suggests.",
+      status: "hired",
+      network: "recruiter",
+      hired: true,
     },
   ];
 
@@ -52,17 +71,30 @@ export class App {
   static STATUSES = ["queued", "running", "review", "done"];
 
   /**
-   * The moves a task may make, one entry per status. Work goes
-   * queued → running → review → done, and review may go back to running when the
-   * reviewer sends it back with feedback. Any other move is refused, so the loop
+   * The moves set_task_status may make, one entry per status. Work goes
+   * queued → running → review → done. Saving a release card puts a task in review, and
+   * only the hired Reviewer's verdict, fetched by verifyCard(), moves it on: a pass makes
+   * it done, a send-back puts it back to running. Any other move is refused, so the loop
    * stays closed.
    */
   static TRANSITIONS = {
     queued: ["running"],
     running: ["review"],
-    review: ["done", "running"],
+    review: [],
     done: [],
   };
+
+  /**
+   * The longest release card, in characters after normalizing: the Reviewer's request is
+   * "Review this card: <card>", and the consent card shows only 140 characters.
+   */
+  static MAX_CARD = 110;
+
+  /**
+   * How long the direct call to the Reviewer's bridge may take, in milliseconds, for the
+   * handshake and again for the answer.
+   */
+  static VERIFY_TIMEOUT_MS = 8000;
 
   /**
    * The task priorities the form offers.
@@ -79,18 +111,16 @@ export class App {
       name: "December shipping week",
       tasks: [
         {title: "Ship the dark mode toggle", assignee: "builder", priority: "high"},
-        {title: "Regression pass on the checkout flow", assignee: "reviewer", priority: "normal"},
+        {title: "Regression pass on the checkout flow", assignee: "builder", priority: "normal"},
         {title: "Write the December changelog post", assignee: "publisher", priority: "normal"},
-        {title: "Scan January demand signals", assignee: "scout", priority: "low"},
       ],
     },
     {
       name: "Minigame launch",
       tasks: [
         {title: "Polish the minigame touch controls", assignee: "builder", priority: "high"},
-        {title: "Playtest and balance level 3", assignee: "reviewer", priority: "normal"},
+        {title: "Playtest and balance level 3", assignee: "builder", priority: "normal"},
         {title: "Draft the launch post for the blog", assignee: "publisher", priority: "normal"},
-        {title: "Watch trending mechanics for the next game", assignee: "scout", priority: "low"},
       ],
     },
     {
@@ -98,8 +128,7 @@ export class App {
       tasks: [
         {title: "Outline the agentic web explainer post", assignee: "publisher", priority: "high"},
         {title: "Cut the 60-second bilibili teaser script", assignee: "publisher", priority: "normal"},
-        {title: "Fact-check the fleet metrics post", assignee: "reviewer", priority: "normal"},
-        {title: "Find three demand signals worth a post", assignee: "scout", priority: "low"},
+        {title: "Fact-check the fleet metrics post", assignee: "publisher", priority: "normal"},
       ],
     },
   ];
@@ -137,9 +166,11 @@ export class App {
     this.version = 0;
     // The next task number, so ids stay stable while queued tasks stay in the map.
     this.taskSeq = 101;
-    // Review feedback typed beside a task in review, kept across queue rebuilds
-    // (renderQueue rebuilds on every change). taskId -> draft text.
-    this.reviewDrafts = new Map();
+    // Release cards typed beside a task, kept across queue rebuilds (renderQueue rebuilds
+    // on every change). taskId -> draft text.
+    this.cardDrafts = new Map();
+    // The tasks whose card is being verified now, so one card is never sent twice at once.
+    this.verifying = new Set();
     this.latestJob = null;
     this.form = document.querySelector("#task-form");
     this.titleField = document.querySelector("#task-title");
@@ -258,20 +289,25 @@ export class App {
     this.form.addEventListener("submit", this.onSubmit.bind(this));
     this.jobForm.addEventListener("submit", this.onJobSubmit.bind(this));
     this.jobNameField.addEventListener("input", this.clearMessage.bind(this));
+    // Hiring or replacing the Reviewer changes what the dispatch gate accepts.
+    document.addEventListener("opc:hiring", this.renderQueue.bind(this));
     this.renderRoster();
     this.renderPresets();
     this.renderQueue();
   }
 
   /**
-   * List the agent ids, for the assistant's action schemas.
+   * List the ids of the agents a task can be assigned to: this site's own agents, not
+   * the hired sites. For the assistant's action schemas.
    *
    * :return: The ids in roster order.
    */
   agentIds() {
     const ids = [];
     for (const agent of App.AGENTS) {
-      ids.push(agent.id);
+      if (!agent.hired) {
+        ids.push(agent.id);
+      }
     }
     return ids;
   }
@@ -305,6 +341,7 @@ export class App {
       agents: App.rosterState(),
       pageFacts: this.pageFacts(),
       queue: this.queueState(),
+      dispatch: this.dispatchGate(),
       latestJob: this.latestJob === null ? null : JSON.parse(JSON.stringify(this.latestJob)),
     };
   }
@@ -347,6 +384,8 @@ export class App {
         role: agent.role,
         skill: agent.skill,
         status: agent.status,
+        network: agent.network,
+        hired: agent.hired,
       });
     }
     return roster;
@@ -412,8 +451,8 @@ export class App {
   /**
    * List the queued tasks in the order they were queued.
    *
-   * :return: One entry per task, with its review feedback and how often the reviewer
-   *   sent it back.
+   * :return: One entry per task, with its release card, the Reviewer's last verdict on
+   *   it as this page fetched it, the feedback and how often the Reviewer sent it back.
    */
   taskLines() {
     const lines = [];
@@ -425,6 +464,9 @@ export class App {
         assigneeName: (App.findAgent(task.assignee) || {}).name || task.assignee,
         priority: task.priority,
         status: task.status,
+        card: task.card,
+        cardSha256: task.cardSha256,
+        review: task.review === null ? null : JSON.parse(JSON.stringify(task.review)),
         feedback: task.feedback || "",
         rejections: task.rejections,
       });
@@ -446,8 +488,8 @@ export class App {
     if (title.length > 120) {
       return App.refusal("Keep the title under 120 characters.", "title");
     }
-    if (App.findAgent(details.assignee) === null) {
-      return App.refusal(`The roster has no agent with the id "${details.assignee}".`, "assignee");
+    if (!this.agentIds().includes(details.assignee)) {
+      return App.refusal(`Assign the task to one of this site's agents: ${this.agentIds().join(", ")}.`, "assignee");
     }
     if (!App.PRIORITIES.includes(details.priority)) {
       return App.refusal("Choose the priority high, normal or low.", "priority");
@@ -459,6 +501,9 @@ export class App {
       assigneeName: App.findAgent(details.assignee).name,
       priority: details.priority,
       status: "queued",
+      card: null,
+      cardSha256: null,
+      review: null,
       feedback: null,
       rejections: 0,
     };
@@ -477,10 +522,10 @@ export class App {
 
   /**
    * Change one task's status after checking the input, the queue version and the
-   * transition. Work follows queued → running → review → done, and only a review can
-   * go back to running, which needs feedback on what to fix.
+   * transition. Work follows queued → running → review, and a task goes to review only
+   * with a release card. The Reviewer's verdict moves it on from there (verifyCard).
    *
-   * :param args: taskId, status, expectedVersion and, for a send-back, feedback.
+   * :param args: taskId, status and expectedVersion.
    * :return: {ok: true, task, queue}, or a refusal.
    */
   setTaskStatus(args) {
@@ -495,23 +540,16 @@ export class App {
       return App.refusal("The queue has changed since it was read. Read it again and check it with the visitor before changing a task.", "expectedVersion");
     }
     if (!App.TRANSITIONS[task.status].includes(args.status)) {
-      return App.refusal(`A ${task.status} task cannot move straight to ${args.status}. Tasks follow queued → running → review → done, and only a review can go back to running, as the reviewer's send-back.`, "status");
+      return App.refusal(`A ${task.status} task cannot move to ${args.status}. Tasks follow queued → running → review → done, and only the hired Reviewer's verdict moves a task on from review: verify its card.`, "status");
     }
-    const feedback = String(args.feedback || "").trim();
-    if (task.status === "review" && args.status === "running" && !feedback) {
-      return App.refusal("Say in a sentence what to fix, so the send-back carries feedback.", "feedback");
+    if (args.status === "review" && !task.card) {
+      return App.refusal(`Save a release card for ${task.id} first: the Reviewer checks the card.`, "card");
     }
-    const sentBack = task.status === "review" && args.status === "running";
     task.status = args.status;
-    if (sentBack) {
-      task.feedback = feedback;
-      task.rejections += 1;
-    }
     this.version += 1;
     this.renderQueue();
-    document.querySelector("#queue-status").textContent = sentBack
-      ? `${task.id} "${task.title}" is back to running with the reviewer's feedback.`
-      : `${task.id} "${task.title}" is now ${task.status}.`;
+    document.querySelector("#queue-status").textContent =
+      `${task.id} "${task.title}" is now ${task.status}.`;
     return {
       ok: true,
       task: JSON.parse(JSON.stringify(task)),
@@ -530,59 +568,252 @@ export class App {
   }
 
   /**
-   * Record the reviewer's verdict on a task in review: approve makes it done,
-   * send_back moves it back to running with the feedback the task carries.
+   * Save the release card for one task, after checking it: the card is one line of at
+   * most MAX_CARD characters, kept in the form the Reviewer hashes. A new card clears the
+   * last verdict, since that verdict was about other text, and puts the task in review.
    *
-   * :param args: taskId, verdict ("approve" or "send_back"), expectedVersion and, for
-   *   a send-back, feedback.
-   * :return: {ok: true, task, queue}, or a refusal.
+   * :param args: taskId and card.
+   * :return: A promise of {ok: true, task, queue}, or a refusal.
    */
-  recordReviewVerdict(args) {
-    if (args.verdict !== "approve" && args.verdict !== "send_back") {
-      return App.refusal('Choose the verdict "approve" or "send_back".', "verdict");
-    }
-    return this.setTaskStatus({
-      taskId: args.taskId,
-      status: args.verdict === "approve" ? "done" : "running",
-      expectedVersion: args.expectedVersion,
-      feedback: args.feedback,
-    });
-  }
-
-  /**
-   * Leave a review note on a task without changing its status.
-   *
-   * :param args: taskId, feedback and expectedVersion.
-   * :return: {ok: true, task, queue}, or a refusal.
-   */
-  addReviewFeedback(args) {
+  async saveCard(args) {
     const task = this.tasks.get(args.taskId);
     if (!task) {
       return App.refusal(`The queue has no task with the id "${args.taskId}".`, "taskId");
     }
-    if (args.expectedVersion !== this.version) {
-      return App.refusal("The queue has changed since it was read. Read it again and check it with the visitor before leaving a note.", "expectedVersion");
-    }
-    const feedback = String(args.feedback || "").trim();
-    if (!feedback) {
-      return App.refusal("Write the note to leave on the task.", "feedback");
-    }
-    if (feedback.length > 500) {
-      return App.refusal("Keep the note under 500 characters.", "feedback");
-    }
     if (task.status === "done") {
-      return App.refusal(`${task.id} is already done; there is nothing to review on it.`, "taskId");
+      return App.refusal(`${task.id} is done: its card already passed review.`, "taskId");
     }
-    task.feedback = feedback;
+    // The Reviewer hashes the card in this form (contractor-probe.js loads the runtime,
+    // so it is imported only when a card is saved or verified).
+    const { ReleaseReviewContract } = await import("./contractor-probe.js");
+    const card = ReleaseReviewContract.normalize(args.card);
+    if (!card) {
+      return App.refusal("Write the card: Title | Claim: one claim | Source: a link or none.", "card");
+    }
+    if (card.length > App.MAX_CARD) {
+      return App.refusal(`The card is ${card.length} characters. Keep it to ${App.MAX_CARD} or fewer, so the visitor sees all of it on the Reviewer's consent card.`, "card");
+    }
+    // The task may have gone while the hash module loaded.
+    if (this.tasks.get(task.id) !== task) {
+      return App.refusal(`The queue has no task with the id "${args.taskId}".`, "taskId");
+    }
+    task.card = card;
+    task.cardSha256 = await ReleaseReviewContract.sha256(card);
+    task.review = null;
+    directReviews.delete(task.id);
+    task.status = "review";
     this.version += 1;
     this.renderQueue();
     document.querySelector("#queue-status").textContent =
-      `Left a review note on ${task.id} "${task.title}".`;
+      `Saved the release card for ${task.id}. It waits for the Reviewer.`;
     return {
       ok: true,
       task: JSON.parse(JSON.stringify(task)),
       queue: this.queueState(),
     };
+  }
+
+  /**
+   * Have the current Reviewer check one task's card, called by this page, not by a
+   * model. First the page's own dialog shows where the card goes and its exact text. Only
+   * if the visitor agrees does the page call review_release_card on the Reviewer's
+   * bridge, keep the answer for the dispatch gate and show it in task.review. A pass makes
+   * the task done; a send-back puts it back to running with the findings. Verifying calls
+   * no model and uses none of the Reviewer's budget.
+   *
+   * :param taskId: The task id.
+   * :param signal: An AbortSignal that ends the wait, such as the action's, or undefined.
+   * :return: A promise of {ok: true, task, review, dispatch, queue};
+   *   {ok: false, status: "cancelled", reason} when the visitor declines; or a refusal.
+   */
+  async verifyCard(taskId, signal) {
+    const task = this.tasks.get(taskId);
+    if (!task) {
+      return App.refusal(`The queue has no task with the id "${taskId}".`, "taskId");
+    }
+    if (!task.card) {
+      return App.refusal(`${task.id} has no release card yet. Have Builder save one first.`, "card");
+    }
+    const reviewer = Hiring.contractor("reviewer");
+    if (reviewer === null) {
+      return App.refusal("No Reviewer is hired. Hire one on the hiring board first.", "reviewer");
+    }
+    if (reviewer.tier !== "qualified" || !reviewer.bridgeUrl) {
+      return App.refusal(`The Reviewer ${reviewer.origin} is advisory: it gives no verdict this page can check. Hire a qualified Reviewer.`, "reviewer");
+    }
+    if (this.verifying.has(task.id)) {
+      return App.refusal(`${task.id}'s card is already being verified.`, "taskId");
+    }
+    this.verifying.add(task.id);
+    try {
+      const card = task.card;
+      // site.js has the page's confirmation dialog. It imports this file, so load it here,
+      // once both have run.
+      const { AssistantMount } = await import("./site.js");
+      const agreed = await AssistantMount.confirmVerify(task.id, card, reviewer);
+      if (!agreed || (signal && signal.aborted)) {
+        return {
+          ok: false,
+          status: "cancelled",
+          reason: "The visitor did not send the card. Nobody was contacted, and the review is unchanged.",
+        };
+      }
+      if (this.tasks.get(task.id) !== task || task.card !== card) {
+        return App.refusal(`${task.id}'s card changed while the dialog was open. Verify the new card.`, "card");
+      }
+      const current = Hiring.contractor("reviewer");
+      if (current === null || current.origin !== reviewer.origin) {
+        return App.refusal("The Reviewer changed while the dialog was open. Verify again with the new one.", "reviewer");
+      }
+      let answer = null;
+      try {
+        answer = await App.askReviewer(reviewer.bridgeUrl, card);
+      } catch (error) {
+        return App.refusal(`Could not get a verdict from ${reviewer.origin}: ${error.message} The review is unchanged.`, "reviewer");
+      }
+      const valid = answer !== null && typeof answer === "object"
+        && answer.contract === Hiring.POSITIONS.reviewer.contract
+        && (answer.verdict === "pass" || answer.verdict === "send_back")
+        && Array.isArray(answer.findings)
+        && typeof answer.card_sha256 === "string"
+        && typeof answer.policy_version === "string";
+      if (!valid) {
+        return App.refusal(`${reviewer.origin} did not answer in the ${Hiring.POSITIONS.reviewer.contract} format. The review is unchanged.`, "reviewer");
+      }
+      const findings = [];
+      for (const finding of answer.findings) {
+        findings.push({
+          id: String(finding && finding.id),
+          field: String(finding && finding.field),
+          message: String(finding && finding.message),
+        });
+      }
+      // Hash the card that was sent here again, rather than trust a field on the task.
+      const { ReleaseReviewContract } = await import("./contractor-probe.js");
+      directReviews.set(task.id, {
+        card: card,
+        verdict: answer.verdict,
+        cardSha256: answer.card_sha256,
+        localSha256: await ReleaseReviewContract.sha256(card),
+        policyVersion: answer.policy_version,
+        reviewerOrigin: reviewer.origin,
+      });
+      task.review = {
+        verdict: answer.verdict,
+        findings: findings,
+        card_sha256: answer.card_sha256,
+        policy_version: answer.policy_version,
+        reviewer_origin: reviewer.origin,
+        verified_at: App.now().toISOString(),
+      };
+      if (answer.verdict === "pass") {
+        task.status = "done";
+      } else {
+        task.status = "running";
+        task.feedback = findings.map((finding) => `${finding.id}: ${finding.message}`).join(" ");
+        task.rejections += 1;
+      }
+      this.version += 1;
+      this.renderQueue();
+      document.querySelector("#queue-status").textContent = answer.verdict === "pass"
+        ? `${reviewer.origin} passed the card for ${task.id}.`
+        : `${reviewer.origin} sent the card for ${task.id} back.`;
+      return {
+        ok: true,
+        task: JSON.parse(JSON.stringify(task)),
+        review: JSON.parse(JSON.stringify(task.review)),
+        dispatch: this.dispatchGate(),
+        queue: this.queueState(),
+      };
+    } finally {
+      this.verifying.delete(task.id);
+    }
+  }
+
+  /**
+   * Call review_release_card on a Reviewer's action bridge from this page, as the runtime
+   * calls a partner's bridge, but with no model in between.
+   *
+   * :param bridgeUrl: The Reviewer's bridge page.
+   * :param card: The card, as saved.
+   * :return: A promise of the bridge's answer.
+   * :raises Error: When the bridge cannot be reached, refuses or does not answer in time.
+   */
+  static async askReviewer(bridgeUrl, card) {
+    const { ActionBridgeClient } = await import("./runtime/action-transport.js");
+    const client = new ActionBridgeClient(bridgeUrl, "Reviewer");
+    let timer = null;
+    const within = (promise, what) => Promise.race([promise, new Promise((resolve, reject) => {
+      timer = setTimeout(() => reject(new Error(`${what} took longer than ${App.VERIFY_TIMEOUT_MS / 1000} seconds.`)), App.VERIFY_TIMEOUT_MS);
+    })]).finally(() => clearTimeout(timer));
+    try {
+      await within(client.connect(false), "The bridge's handshake");
+      return await within(client.request("execute", {
+        name: Hiring.POSITIONS.reviewer.action,
+        args: {card: card},
+        requestId: crypto.randomUUID(),
+        slyData: {},
+      }), "The Reviewer's answer");
+    } finally {
+      client.dispose();
+    }
+  }
+
+  /**
+   * Say why one task's card does not count toward the dispatch: the verdict this page
+   * fetched must be a pass for this exact card, from the current Reviewer, under the
+   * rules version recorded when it was hired, and the Reviewer's hash must match the hash
+   * computed here.
+   *
+   * :param task: The task.
+   * :param reviewer: The current Reviewer, from Hiring.contractor("reviewer").
+   * :return: "" when the card counts, otherwise the reason.
+   */
+  static cardProblem(task, reviewer) {
+    if (!task.card) {
+      return `${task.id} has no release card yet.`;
+    }
+    const record = directReviews.get(task.id);
+    if (!record || record.card !== task.card) {
+      return `${task.id}'s card has not been verified with the Reviewer yet.`;
+    }
+    if (record.reviewerOrigin !== reviewer.origin) {
+      return `${task.id} was verified by ${record.reviewerOrigin}, not by the current Reviewer ${reviewer.origin}. Verify it again.`;
+    }
+    if (record.policyVersion !== reviewer.policyVersion) {
+      return `${task.id} was checked under rules ${record.policyVersion}; the Reviewer was hired on rules ${reviewer.policyVersion}. Verify it again.`;
+    }
+    if (record.cardSha256 !== record.localSha256) {
+      return `The Reviewer's hash for ${task.id} does not match this card.`;
+    }
+    if (record.verdict !== "pass") {
+      return `The Reviewer sent ${task.id}'s card back. Fix the card and verify it again.`;
+    }
+    return "";
+  }
+
+  /**
+   * The dispatch gate, shared by the page's button and form and by submit_demo_job. It
+   * opens only when a qualified Reviewer is hired and every task's card counts
+   * (cardProblem). An empty queue is left to checkJob().
+   *
+   * :return: {ok: true}, or a refusal with the first reason.
+   */
+  dispatchGate() {
+    const reviewer = Hiring.contractor("reviewer");
+    if (reviewer === null) {
+      return App.refusal("No Reviewer is hired, so no card can be verified.", "review");
+    }
+    if (reviewer.tier !== "qualified") {
+      return App.refusal(`Hire a Reviewer that gives verifiable verdicts: ${reviewer.origin} is advisory, with no sign-off.`, "review");
+    }
+    for (const task of this.tasks.values()) {
+      const problem = App.cardProblem(task, reviewer);
+      if (problem) {
+        return App.refusal(problem, "review");
+      }
+    }
+    return {ok: true};
   }
 
   /**
@@ -639,70 +870,93 @@ export class App {
       emptyState.hidden = this.tasks.size > 0;
     }
     document.querySelector("#queue-total").textContent = `${this.tasks.size} ${this.tasks.size === 1 ? "task" : "tasks"}`;
-    document.querySelector("#submit-job").disabled = this.tasks.size === 0;
+    const gate = this.dispatchGate();
+    document.querySelector("#submit-job").disabled = this.tasks.size === 0 || !gate.ok;
     // The muted line under the dispatch button says why it waits.
     const jobHint = document.querySelector("#job-hint");
     if (jobHint) {
-      jobHint.hidden = this.tasks.size > 0;
+      jobHint.textContent = this.tasks.size === 0 ? "Queue at least one task to dispatch." : `Locked: ${gate.reason}`;
+      jobHint.hidden = this.tasks.size > 0 && gate.ok;
     }
     this.renderMetrics();
   }
 
   /**
-   * Build the controls one task's status offers: a queued task starts, a running task
-   * is submitted for review, and a task in review is approved or sent back with the
-   * feedback typed beside the button.
+   * Build the controls one task offers: Start for a queued task, a release card field
+   * with Save card until the task is done, and Verify with Reviewer while its card does
+   * not count toward the dispatch.
    *
    * :param task: The task.
-   * :return: The controls, empty for a done task.
+   * :return: The controls, empty when there is nothing to do.
    */
   taskControls(task) {
     const controls = App.element("div", undefined, "quantity-controls");
     if (task.status === "queued") {
       controls.append(App.taskStepButton("Start", `Start ${task.id}`,
         () => this.moveFromButton(task.id, "running")));
-    } else if (task.status === "running") {
-      controls.append(App.taskStepButton("Submit for review", `Submit ${task.id} for review`,
-        () => this.moveFromButton(task.id, "review")));
-    } else if (task.status === "review") {
-      const note = App.element("input");
-      note.type = "text";
-      note.maxLength = 500;
-      note.placeholder = "What should be fixed?";
-      note.className = "review-feedback";
-      note.value = this.reviewDrafts.get(task.id) || "";
-      note.addEventListener("input", () => this.reviewDrafts.set(task.id, note.value));
-      note.setAttribute("aria-label", `Feedback for ${task.id}`);
-      controls.append(note, App.taskStepButton("Approve", `Approve ${task.id}`,
-          () => this.verdictFromButton(task.id, "approve", "")),
-        App.taskStepButton("Send back", `Send ${task.id} back to running with feedback`,
-          () => this.verdictFromButton(task.id, "send_back", note.value)));
+    }
+    if (task.status !== "done") {
+      const field = App.element("input");
+      field.type = "text";
+      field.maxLength = 200;
+      field.placeholder = "Title | Claim: … | Source: link or none";
+      field.className = "review-feedback";
+      field.value = this.cardDrafts.get(task.id) ?? task.card ?? "";
+      field.addEventListener("input", () => this.cardDrafts.set(task.id, field.value));
+      field.setAttribute("aria-label", `Release card for ${task.id}`);
+      controls.append(field, App.taskStepButton("Save card", `Save the release card for ${task.id}`,
+        () => this.saveCardFromButton(task.id, field.value)));
+    }
+    const reviewer = Hiring.contractor("reviewer");
+    const record = directReviews.get(task.id);
+    const sentBack = record && record.card === task.card && record.verdict === "send_back"
+      && reviewer !== null && record.reviewerOrigin === reviewer.origin;
+    if (task.card && reviewer !== null && !sentBack && App.cardProblem(task, reviewer)) {
+      controls.append(App.taskStepButton("Verify with Reviewer", `Verify the card for ${task.id} with the Reviewer`,
+        () => this.verifyFromButton(task.id)));
     }
     return controls;
   }
 
   /**
-   * Build the review line under one task: the latest feedback, and how often the
-   * reviewer sent it back.
+   * Build the lines under one task: its release card, the Reviewer's verdict as this page
+   * fetched it with the findings, why the card does not count yet, and how often the
+   * Reviewer sent it back.
    *
    * :param task: The task.
-   * :return: The line, empty when the task has neither.
+   * :return: The lines, empty when the task has none.
    */
   taskFeedbackLine(task) {
     const extra = App.element("div");
-    if (task.feedback) {
-      extra.append(App.element("p", `Review note: ${task.feedback}`, "task-feedback"));
+    if (task.card) {
+      extra.append(App.element("p", `Release card: ${task.card}`, "task-feedback"));
+    }
+    if (task.review) {
+      const review = task.review;
+      extra.append(App.element("p",
+        `${review.verdict === "pass" ? "Passed" : "Sent back"} by ${review.reviewer_origin} · rules ${review.policy_version} · card sha256 ${review.card_sha256.slice(0, 12)}…`,
+        "task-feedback"));
+      for (const finding of review.findings) {
+        extra.append(App.element("p", `${finding.id}: ${finding.message}`, "task-feedback"));
+      }
+    }
+    const reviewer = Hiring.contractor("reviewer");
+    if (task.card && reviewer !== null) {
+      const problem = App.cardProblem(task, reviewer);
+      if (problem && task.review && task.review.verdict === "pass") {
+        extra.append(App.element("p", problem, "task-feedback"));
+      }
     }
     if (task.rejections > 0) {
       extra.append(App.element("p",
-        `Sent back by the reviewer ${task.rejections} ${task.rejections === 1 ? "time" : "times"} so far.`,
+        `Sent back by the Reviewer ${task.rejections} ${task.rejections === 1 ? "time" : "times"} so far.`,
         "task-feedback"));
     }
     return extra;
   }
 
   /**
-   * Move one task from a page button: queued starts, running goes to review.
+   * Move one task from a page button: a queued task starts.
    *
    * :param id: The task id.
    * :param status: The status to move it to.
@@ -719,22 +973,28 @@ export class App {
   }
 
   /**
-   * Record the reviewer's verdict from a page button, with the feedback typed beside
-   * it for a send-back.
+   * Save the card typed beside a task, from the page's own button.
    *
    * :param id: The task id.
-   * :param verdict: "approve" or "send_back".
-   * :param feedback: The feedback for a send-back.
+   * :param card: The card text.
    */
-  verdictFromButton(id, verdict, feedback) {
-    // 判决落定（通过或打回）后，这张卡的草稿就没有意义了（审查 P2-5）。
-    this.reviewDrafts.delete(id);
-    const result = this.recordReviewVerdict({
-      taskId: id,
-      verdict: verdict,
-      expectedVersion: this.version,
-      feedback: feedback,
-    });
+  async saveCardFromButton(id, card) {
+    const result = await this.saveCard({taskId: id, card: card});
+    if (result.ok) {
+      this.cardDrafts.delete(id);
+    } else {
+      document.querySelector("#queue-status").textContent = result.reason;
+    }
+  }
+
+  /**
+   * Verify one task's card from the page's own button, through the same dialog and
+   * direct call as the assistant's verify_release_card.
+   *
+   * :param id: The task id.
+   */
+  async verifyFromButton(id) {
+    const result = await this.verifyCard(id);
     if (!result.ok) {
       document.querySelector("#queue-status").textContent = result.reason;
     }
@@ -830,24 +1090,40 @@ export class App {
    * :return: The job: its number, name, task lines and dispatch plan.
    */
   static jobFrom(check) {
+    const reviewer = Hiring.contractor("reviewer");
+    const cards = [];
+    for (const line of check.tasks) {
+      // The hash the Reviewer answered with, which the gate matched to this page's own.
+      cards.push({taskId: line.id, cardSha256: directReviews.get(line.id).cardSha256});
+    }
     return {
       jobId: `DEMO-${App.now().getTime()}`,
       name: check.name,
       tasks: check.tasks,
       dispatches: check.dispatches,
       plan: check.plan,
+      review: {
+        reviewerOrigin: reviewer.origin,
+        policyVersion: reviewer.policyVersion,
+        cards: cards,
+      },
     };
   }
 
   /**
-   * Submit the demo job for the whole queue, show its confirmation and clear the queue.
+   * Submit the demo job for the whole queue, show its receipt and clear the queue.
    * Nothing is deployed, billed or run on a real repository. It leaves the page's form
-   * and focus alone.
+   * and focus alone. The dispatch gate runs first: when it is locked, nothing changes.
    *
    * :param details: The same details as checkJob().
-   * :return: {ok: true, job, queue}, or a refusal from checkJob().
+   * :return: {ok: true, job, queue}; {ok: false, refused: true, reason} when the gate is
+   *   locked; or a refusal from checkJob().
    */
   submitJob(details) {
+    const gate = this.dispatchGate();
+    if (!gate.ok) {
+      return {...gate, refused: true};
+    }
     const check = this.checkJob(details);
     if (!check.ok) {
       return check;
@@ -855,6 +1131,9 @@ export class App {
     const job = App.jobFrom(check);
     document.querySelector("#job-summary").textContent =
       `Demo job ${job.jobId} "${job.name}" is dispatched. ${job.plan}`;
+    const hashes = job.review.cards.map((card) => `${card.taskId} ${card.cardSha256.slice(0, 12)}…`);
+    document.querySelector("#job-review").textContent =
+      `Reviewer: ${job.review.reviewerOrigin} · rules ${job.review.policyVersion} · card sha256 ${hashes.join(", ")}`;
     this.latestJob = job;
     this.tasks.clear();
     this.version += 1;

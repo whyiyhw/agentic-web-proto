@@ -28,8 +28,8 @@
       <div class="ordering-layout">
         <section id="fleet" aria-labelledby="fleet-heading">
           <h2 id="fleet-heading">The fleet</h2>
-          <p id="fleet-note">Four agents cover the whole delivery loop: finding demand, building the software, reviewing it and publishing the story.</p>
-          <p id="scope-note">Reviewer shows "busy" because a review round is running elsewhere in this demo. Agent statuses here are page state, not live telemetry.</p>
+          <p id="fleet-note">Builder and Publisher work on this site. Reviewer and Recruiter are other people's agent sites, hired by link: this page contacts them only after you agree.</p>
+          <p id="scope-note">Agent statuses here are page state, not live telemetry.</p>
           <div id="fleet-roster" class="menu-items"></div>
           <noscript>Please enable JavaScript to view the roster and queue tasks.</noscript>
         </section>
@@ -40,15 +40,13 @@
             <p id="empty-queue">The queue is empty. Queue a task to get started.</p>
           </div>
           <ul id="task-items" class="cart-items"></ul>
-          <p id="workflow-note" class="demo-note">Tasks flow queued → running → review → done. The reviewer approves finished work or sends it back to running with feedback. Submitting a demo job dispatches the whole queue in one receipt.</p>
+          <p id="workflow-note" class="demo-note">Tasks flow queued → running → review → done. Each task gets a release card of at most 110 characters. This page sends the card to the hired Reviewer itself: a pass makes the task done, a send-back returns it to running with findings. The demo job unlocks only when every card has passed.</p>
           <form id="task-form">
             <label for="task-title">Task title</label>
             <input id="task-title" name="title" required maxlength="120" placeholder="What should be done?">
             <label for="task-assignee">Assign to</label>
             <select id="task-assignee" name="assignee">
-              <option value="scout">Scout — demand radar</option>
               <option value="builder">Builder — software construction</option>
-              <option value="reviewer">Reviewer — independent review</option>
               <option value="publisher">Publisher — distribution</option>
             </select>
             <label for="task-priority">Priority</label>
@@ -82,6 +80,7 @@
         <p class="eyebrow">Dispatched</p>
         <h2 id="confirmation-heading">Demo job received!</h2>
         <p id="job-summary"></p>
+        <p id="job-review"></p>
         <p>This confirmation is simulated. Refreshing the page clears it.</p>
       </section>
       <section id="about" class="visit" aria-labelledby="about-heading">

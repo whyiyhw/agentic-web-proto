@@ -5,16 +5,16 @@
       "name": "opc_fleet_console",
       "front_man": "opc_fleet_assistant",
       "hocon": "./opc_fleet_console.network.json",
-      "description": "Ask what each agent of the one-person company's fleet does, queue tasks for them, walk tasks along the review loop (queued → running → review → done, with send-backs), hand finished work to the reviewer and submit a demo dispatch job.",
+      "description": "Queue tasks for a one-person company, have Builder draft each task's release card, send the card to the hired Reviewer site, verify its verdict on the page and submit a demo dispatch job once every card passes. The hired Recruiter site finds more agent sites to hire.",
       "tags": [
         "agentified-website"
       ],
       "sample_queries": [
-        "What agents are in the fleet and what can each one do?",
-        "Queue a task for Builder: write a landing page for the minigame.",
-        "Mark T-101 as running.",
-        "Ask the reviewer to check T-102.",
-        "Which tasks are waiting for review?",
+        "Who is on the team, and which positions are hired sites?",
+        "Queue a task for Builder: ship the dark mode toggle.",
+        "Have Builder draft the release card for T-101.",
+        "Send T-101's card to the Reviewer.",
+        "Find agent sites that can review release notes.",
         "Submit a demo job named December shipping week for the whole queue."
       ]
     }
@@ -29,7 +29,7 @@
   "peer_policy": {
     "mode": "closed",
     "deny_origins": [],
-    "note": "This studio calls no partner sites: everything runs on this page."
+    "note": "The Reviewer and Recruiter positions are link slots that the visitor's hiring board binds to other sites at runtime, after an interview. Each call to a hired site needs the visitor's consent on a card, and this page caps how often each site is called. No partner origin is allowed in advance."
   },
   "agent_mcp": {
     "protocol": "nsdeploy-agent-mcp/v1",
@@ -76,8 +76,10 @@
       "queue_task",
       "set_task_status",
       "submit_for_review",
-      "record_review_verdict",
-      "add_review_feedback",
+      "save_release_card",
+      "verify_release_card",
+      "get_hiring_state",
+      "add_candidates",
       "submit_demo_job"
     ],
     "bridge": "./bridge/action-bridge.html"

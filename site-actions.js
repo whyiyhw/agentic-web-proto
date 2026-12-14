@@ -6,6 +6,7 @@
 // assistant and the page's own buttons share one set of rules. This module imports
 // script.js by the same URL index.html loads it from, so both use the same page state.
 import { App } from "./script.js";
+import { Hiring } from "./hiring.js";
 
 /**
  * Describes the fleet studio's operations as actions the agents can call.
@@ -25,8 +26,10 @@ class SiteActions {
     actions.register(SiteActions.queueTaskAction());
     actions.register(SiteActions.setTaskStatusAction());
     actions.register(SiteActions.submitForReviewAction());
-    actions.register(SiteActions.recordReviewVerdictAction());
-    actions.register(SiteActions.addReviewFeedbackAction());
+    actions.register(SiteActions.saveReleaseCardAction());
+    actions.register(SiteActions.verifyReleaseCardAction());
+    actions.register(SiteActions.getHiringStateAction());
+    actions.register(SiteActions.addCandidatesAction());
     actions.register(SiteActions.getFleetMetricsAction());
     actions.register(SiteActions.submitDemoJobAction());
   }
@@ -39,7 +42,7 @@ class SiteActions {
   static readStateAction() {
     return {
       name: "get_fleet_state",
-      description: "Read the agent roster (ids, roles, skills, statuses), the task queue with its version, the latest demo job in this tab, today's date and time, and the page's facts: what the fleet covers, its demo limits and where the one-person company publishes. Call it before answering about any of these, and again in each turn that needs it: the visitor can also use the page.",
+      description: "Read the roster (ids, roles, which positions are hired sites), the task queue with its version and each task's release card and verified review, whether the dispatch is unlocked and why not, the latest demo job in this tab, today's date and time, and the page's facts. Call it before answering about any of these, and again in each turn that needs it: the visitor can also use the page.",
       effect: "read",
       inputSchema: {
         type: "object",
@@ -113,7 +116,7 @@ class SiteActions {
   static setTaskStatusAction() {
     return {
       name: "set_task_status",
-      description: "Call it only when the visitor asks, or agrees to a suggestion. Moves one task along the delivery loop queued → running → review → done: a queued task can only start (running), a running task can only be submitted for review, and a task in review is decided by the reviewer, not by this action. In the turn you call it, first call website_get_fleet_state and wait for its result: this needs the queue's current version, and results from earlier turns are not kept. Returns the task and the queue with the new version, or ok false with a reason.",
+      description: "Call it only when the visitor asks, or agrees to a suggestion. Moves one task along the delivery loop queued → running → review → done: a queued task can only start (running), a running task with a release card can only be submitted for review, and only website_verify_release_card moves a task on from review. In the turn you call it, first call website_get_fleet_state and wait for its result: this needs the queue's current version, and results from earlier turns are not kept. Returns the task and the queue with the new version, or ok false with a reason.",
       effect: "write",
       inputSchema: {
         type: "object",
@@ -126,7 +129,7 @@ class SiteActions {
           },
           status: {
             type: "string",
-            enum: ["queued", "running", "review", "done"],
+            enum: ["running", "review"],
             description: "The new status, along the loop only.",
           },
           expectedVersion: {
@@ -148,7 +151,7 @@ class SiteActions {
   static submitForReviewAction() {
     return {
       name: "submit_for_review",
-      description: "Call it only when the visitor asks, or agrees to a suggestion. Submits one running task for review, so the reviewer can approve it or send it back with feedback. In the turn you call it, first call website_get_fleet_state and wait for its result: this needs the queue's current version, and results from earlier turns are not kept. Returns the task and the queue with the new version, or ok false with a reason.",
+      description: "Call it only when the visitor asks, or agrees to a suggestion. Submits one running task that has a release card for review. Saving a card already does this. In the turn you call it, first call website_get_fleet_state and wait for its result: this needs the queue's current version, and results from earlier turns are not kept. Returns the task and the queue with the new version, or ok false with a reason.",
       effect: "write",
       inputSchema: {
         type: "object",
@@ -171,78 +174,156 @@ class SiteActions {
   }
 
   /**
-   * Describe the write that records the reviewer's verdict on a task in review.
+   * Describe the write that saves a task's release card.
    *
    * :return: The action definition.
    */
-  static recordReviewVerdictAction() {
+  static saveReleaseCardAction() {
     return {
-      name: "record_review_verdict",
-      description: "Call it only when the visitor asks, or agrees to a suggestion. Records the reviewer's verdict on one task in review: approve makes the task done; send_back moves it back to running and must carry feedback saying what to fix. In the turn you call it, first call website_get_fleet_state and wait for its result: this needs the queue's current version, and results from earlier turns are not kept. Returns the task with the verdict applied and the queue with the new version, or ok false with a reason.",
+      name: "save_release_card",
+      description: "Call it only when the visitor asks, or agrees to a suggestion. Saves the release card for one task that is not done, and puts the task in review. A card is one line: Title | Claim: one claim | Source: a link or none, at most 110 characters. A new card clears the last review. Returns the task with the card as saved, or ok false with a reason, such as a card that is too long.",
       effect: "write",
       inputSchema: {
         type: "object",
         additionalProperties: false,
-        required: ["taskId", "verdict", "expectedVersion"],
+        required: ["taskId", "card"],
         properties: {
           taskId: {
             type: "string",
-            description: "Task id from website_get_fleet_state, such as T-101.",
+            description: "Task id, such as T-101.",
           },
-          verdict: {
+          card: {
             type: "string",
-            enum: ["approve", "send_back"],
-            description: "approve when the work does what the task asked; send_back when it falls short.",
-          },
-          feedback: {
-            type: "string",
-            maxLength: 500,
-            description: "Required for a send_back: one or two concrete sentences on what to fix. Left out for an approve.",
-          },
-          expectedVersion: {
-            type: "integer",
-            minimum: 0,
-            description: "The latest queue version in this turn: from website_get_fleet_state, or from a queue change made after that read.",
+            maxLength: 400,
+            description: "The release card, such as: Dark mode ships | Claim: pages load 2x faster | Source: fleet.whyiyhw.com/b1",
           },
         },
       },
-      execute: SiteActions.recordReviewVerdict,
+      execute: SiteActions.saveReleaseCard,
     };
   }
 
   /**
-   * Describe the write that leaves a review note on a task.
+   * Save the card through the page's own card operation.
+   *
+   * :param args: The validated arguments with taskId and card.
+   * :return: A promise of the updated task and the queue, or a refusal.
+   */
+  static saveReleaseCard(args) {
+    return App.page.saveCard(args);
+  }
+
+  /**
+   * Describe the write that has this page check a card with the hired Reviewer.
    *
    * :return: The action definition.
    */
-  static addReviewFeedbackAction() {
+  static verifyReleaseCardAction() {
     return {
-      name: "add_review_feedback",
-      description: "Call it only when the visitor asks, or agrees to a suggestion. Leaves a review note on one task without changing its status. In the turn you call it, first call website_get_fleet_state and wait for its result: this needs the queue's current version, and results from earlier turns are not kept. Returns the task and the queue with the new version, or ok false with a reason.",
+      name: "verify_release_card",
+      description: "Call it only when the visitor asks, or after the hired Reviewer answered about a task's card. The page shows the visitor where the card goes and its exact text, and only if they agree calls the Reviewer's site itself, with no model in between. Only this verdict counts for the dispatch; what the Reviewer's agent said is advice. A pass makes the task done; a send-back puts it back to running with findings. Returns the review and whether the dispatch is unlocked, ok false with status cancelled when the visitor declines (nothing was sent), or ok false with a reason.",
       effect: "write",
       inputSchema: {
         type: "object",
         additionalProperties: false,
-        required: ["taskId", "feedback", "expectedVersion"],
+        required: ["taskId"],
         properties: {
           taskId: {
             type: "string",
-            description: "Task id from website_get_fleet_state, such as T-101.",
-          },
-          feedback: {
-            type: "string",
-            maxLength: 500,
-            description: "The note to leave on the task, in one or two sentences.",
-          },
-          expectedVersion: {
-            type: "integer",
-            minimum: 0,
-            description: "The latest queue version in this turn: from website_get_fleet_state, or from a queue change made after that read.",
+            description: "Task id whose saved card to verify, such as T-101.",
           },
         },
       },
-      execute: SiteActions.addReviewFeedback,
+      execute: SiteActions.verifyReleaseCard,
     };
+  }
+
+  /**
+   * Verify the card through the page's own verify operation, which asks the visitor
+   * first.
+   *
+   * :param args: The validated arguments with taskId.
+   * :param context: The runtime's context, with the signal that ends the wait.
+   * :return: A promise of the review, a cancellation or a refusal.
+   */
+  static verifyReleaseCard(args, context) {
+    return App.page.verifyCard(args.taskId, context && context.signal);
+  }
+
+  /**
+   * Describe the read of who is hired, their budgets and the candidates.
+   *
+   * :return: The action definition.
+   */
+  static getHiringStateAction() {
+    return {
+      name: "get_hiring_state",
+      description: "Read the hired positions (Reviewer, Recruiter): each contractor's name, site link, origin, tier and how many of its calls this visit has used, plus blocked_this_turn, the calls to a contractor this page stopped in this visitor message, and the candidate sites waiting for an interview. Call it after a Reviewer or Recruiter call did not answer, and before naming a contractor's site.",
+      effect: "read",
+      inputSchema: {
+        type: "object",
+        properties: {},
+        additionalProperties: false,
+      },
+      execute: SiteActions.getHiringState,
+    };
+  }
+
+  /**
+   * Return the hiring state.
+   *
+   * :return: The hiring state as plain JSON data.
+   */
+  static getHiringState() {
+    return Hiring.snapshot();
+  }
+
+  /**
+   * Describe the write that adds candidate sites to the hiring board.
+   *
+   * :return: The action definition.
+   */
+  static addCandidatesAction() {
+    return {
+      name: "add_candidates",
+      description: "Call it only when the visitor asks, or after the hired Recruiter answered. Adds agent sites to the hiring board's candidate list, to be interviewed there. Pass only network URLs copied from the Recruiter's answer, such as https://partner.example/partner_network. The page keeps https network URLs and drops everything else. Returns the candidates added and each URL dropped with its reason, or ok false when none was usable.",
+      effect: "write",
+      inputSchema: {
+        type: "object",
+        additionalProperties: false,
+        required: ["urls"],
+        properties: {
+          urls: {
+            type: "array",
+            maxItems: 10,
+            items: {
+              type: "string",
+              maxLength: 300,
+            },
+            description: "Network URLs from the Recruiter's answer.",
+          },
+        },
+      },
+      execute: SiteActions.addCandidates,
+    };
+  }
+
+  /**
+   * Add the candidates through the hiring state.
+   *
+   * :param args: The validated arguments with urls.
+   * :return: {ok: true, added, dropped}, or {ok: false, reason, dropped} when none was kept.
+   */
+  static addCandidates(args) {
+    const result = Hiring.addCandidates(args.urls, "recruiter");
+    if (!result.added.length) {
+      return {
+        ok: false,
+        reason: "None of these is a network URL the board can use, so the Recruiter gave no usable candidates.",
+        dropped: result.dropped,
+      };
+    }
+    return {ok: true, ...result};
   }
 
   /**
@@ -253,7 +334,7 @@ class SiteActions {
   static getFleetMetricsAction() {
     return {
       name: "get_fleet_metrics",
-      description: "Read a summary of the fleet's work: the task counts by status, the counts by agent, how often the reviewer sent work back, and the latest demo job in this tab. Call it when the visitor asks how the fleet is doing, or before you summarize a run.",
+      description: "Read a summary of the fleet's work: the task counts by status, the counts by agent, how often the Reviewer sent cards back, and the latest demo job in this tab. Call it when the visitor asks how the fleet is doing, or before you summarize a run.",
       effect: "read",
       inputSchema: {
         type: "object",
@@ -282,7 +363,7 @@ class SiteActions {
   static submitDemoJobAction() {
     return {
       name: "submit_demo_job",
-      description: "Submit the demo dispatch job for the whole current task queue. In the turn you call it, first call website_get_fleet_state and wait for its result: this needs the queue's current version, and results from earlier turns are not kept. First ask the visitor for a short job name. The browser asks the visitor to confirm. The site refuses a stale expectedVersion. Returns the job with its number. Nothing real is run, deployed or billed.",
+      description: "Submit the demo dispatch job for the whole current task queue. It is locked until a qualified Reviewer is hired and every task's card got a pass from it through website_verify_release_card, for the card as it is now and under the Reviewer's current rules; while locked it returns refused true with the reason and changes nothing. In the turn you call it, first call website_get_fleet_state and wait for its result: this needs the queue's current version, and results from earlier turns are not kept. First ask the visitor for a short job name. The browser asks the visitor to confirm. The site refuses a stale expectedVersion. Returns the job with its number and who reviewed it. Nothing real is run, deployed or billed.",
       effect: "irreversible",
       inputSchema: {
         type: "object",
@@ -309,7 +390,8 @@ class SiteActions {
    * Submit the job through the same operation the page's own form uses.
    *
    * :param args: The validated, visitor-confirmed arguments.
-   * :return: The job receipt, or {ok: false, reason} when the site refuses the job.
+   * :return: The job receipt; {ok: false, refused: true, reason} when the dispatch gate
+   *   is locked; or {ok: false, reason} when the site refuses the job.
    * :raises Error: Only on an unexpected failure; the runtime then reports "unknown".
    */
   static submitDemoJob(args) {
@@ -324,27 +406,6 @@ class SiteActions {
    */
   static submitForReview(args) {
     return App.page.submitForReview(args);
-  }
-
-  /**
-   * Record the reviewer's verdict through the page's own review operation.
-   *
-   * :param args: The validated arguments with taskId, verdict, feedback and
-   *   expectedVersion.
-   * :return: The updated task and the queue, or a refusal.
-   */
-  static recordReviewVerdict(args) {
-    return App.page.recordReviewVerdict(args);
-  }
-
-  /**
-   * Leave the note through the page's own feedback operation.
-   *
-   * :param args: The validated arguments with taskId, feedback and expectedVersion.
-   * :return: The updated task and the queue, or a refusal.
-   */
-  static addReviewFeedback(args) {
-    return App.page.addReviewFeedback(args);
   }
 
   /**
