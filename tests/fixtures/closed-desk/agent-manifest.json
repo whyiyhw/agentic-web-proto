@@ -1,0 +1,24 @@
+{
+  "brand": "Fixture Closed Desk",
+  "networks": [
+    {
+      "name": "closed_desk",
+      "front_man": "release_reviewer",
+      "hocon": "./closed_desk.network.json",
+      "description": "Test fixture network closed_desk."
+    },
+    {
+      "name": "closed_mcp",
+      "front_man": "diagnostician",
+      "hocon": "./closed_mcp.network.json",
+      "description": "Test fixture network closed_mcp."
+    }
+  ],
+  "actions": {
+    "version": 1,
+    "bridge": "./bridge/action-bridge.html",
+    "agentTools": [
+      "review_release_card"
+    ]
+  }
+}

@@ -1,0 +1,18 @@
+{
+  "brand": "Fixture Forged Desk",
+  "networks": [
+    {
+      "name": "forged_desk",
+      "front_man": "release_reviewer",
+      "hocon": "./forged_desk.network.json",
+      "description": "Test fixture network forged_desk."
+    }
+  ],
+  "actions": {
+    "version": 1,
+    "bridge": "./bridge/action-bridge.html",
+    "agentTools": [
+      "review_release_card"
+    ]
+  }
+}

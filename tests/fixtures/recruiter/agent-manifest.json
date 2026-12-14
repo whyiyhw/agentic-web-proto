@@ -1,0 +1,18 @@
+{
+  "brand": "Fixture Recruiter",
+  "networks": [
+    {
+      "name": "recruiter_desk",
+      "front_man": "scout",
+      "hocon": "./recruiter_desk.network.json",
+      "description": "Test fixture network recruiter_desk."
+    }
+  ],
+  "actions": {
+    "version": 1,
+    "bridge": "./bridge/action-bridge.html",
+    "agentTools": [
+      "search_agentic_web"
+    ]
+  }
+}

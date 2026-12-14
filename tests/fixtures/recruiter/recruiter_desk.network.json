@@ -1,0 +1,31 @@
+{
+  "metadata": {
+    "description": "Legacy network that searches a fixed index of agent sites."
+  },
+  "llm_config": {
+    "model_name": "fixture-model"
+  },
+  "max_steps": 8,
+  "tools": [
+    {
+      "name": "scout",
+      "function": {
+        "description": "Searches the index.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "request": {
+              "type": "string",
+              "description": "The request in plain language."
+            }
+          },
+          "required": [
+            "request"
+          ]
+        }
+      },
+      "instructions": "You are scout, a test fixture agent. Use only your tools.",
+      "tools": []
+    }
+  ]
+}

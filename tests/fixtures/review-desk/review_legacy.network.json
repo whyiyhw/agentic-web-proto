@@ -1,0 +1,53 @@
+{
+  "metadata": {
+    "description": "Legacy network: no toolbox agents, so every agent gets every shared action."
+  },
+  "llm_config": {
+    "model_name": "fixture-model"
+  },
+  "max_steps": 8,
+  "tools": [
+    {
+      "name": "release_reviewer",
+      "function": {
+        "description": "Reviews one release card.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "request": {
+              "type": "string",
+              "description": "The request in plain language."
+            }
+          },
+          "required": [
+            "request"
+          ]
+        }
+      },
+      "instructions": "You are release_reviewer, a test fixture agent. Use only your tools.",
+      "tools": [
+        "desk_clerk"
+      ]
+    },
+    {
+      "name": "desk_clerk",
+      "function": {
+        "description": "Reads the desk's state.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "request": {
+              "type": "string",
+              "description": "The request in plain language."
+            }
+          },
+          "required": [
+            "request"
+          ]
+        }
+      },
+      "instructions": "You are desk_clerk, a test fixture agent. Use only your tools.",
+      "tools": []
+    }
+  ]
+}

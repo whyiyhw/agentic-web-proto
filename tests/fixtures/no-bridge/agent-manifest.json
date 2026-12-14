@@ -1,0 +1,17 @@
+{
+  "brand": "Fixture No Bridge",
+  "networks": [
+    {
+      "name": "no_bridge",
+      "front_man": "release_reviewer",
+      "hocon": "./no_bridge.network.json",
+      "description": "Test fixture network no_bridge."
+    }
+  ],
+  "actions": {
+    "version": 1,
+    "agentTools": [
+      "review_release_card"
+    ]
+  }
+}

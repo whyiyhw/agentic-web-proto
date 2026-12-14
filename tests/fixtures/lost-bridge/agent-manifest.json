@@ -1,0 +1,18 @@
+{
+  "brand": "Fixture Lost Bridge",
+  "networks": [
+    {
+      "name": "lost_bridge",
+      "front_man": "release_reviewer",
+      "hocon": "./lost_bridge.network.json",
+      "description": "Test fixture network lost_bridge."
+    }
+  ],
+  "actions": {
+    "version": 1,
+    "bridge": "./bridge/action-bridge.html",
+    "agentTools": [
+      "review_release_card"
+    ]
+  }
+}

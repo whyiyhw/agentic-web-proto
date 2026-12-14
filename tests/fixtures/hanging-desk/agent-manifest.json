@@ -1,0 +1,18 @@
+{
+  "brand": "Fixture Hanging Desk",
+  "networks": [
+    {
+      "name": "hanging_desk",
+      "front_man": "release_reviewer",
+      "hocon": "./hanging_desk.network.json",
+      "description": "Test fixture network hanging_desk."
+    }
+  ],
+  "actions": {
+    "version": 1,
+    "bridge": "./bridge/action-bridge.html",
+    "agentTools": [
+      "review_release_card"
+    ]
+  }
+}

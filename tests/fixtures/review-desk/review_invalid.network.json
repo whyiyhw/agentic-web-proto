@@ -1,0 +1,33 @@
+{
+  "metadata": {
+    "description": "Invalid network: the front agent names a tool that does not exist."
+  },
+  "llm_config": {
+    "model_name": "fixture-model"
+  },
+  "max_steps": 8,
+  "tools": [
+    {
+      "name": "release_reviewer",
+      "function": {
+        "description": "Reviews one release card.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "request": {
+              "type": "string",
+              "description": "The request in plain language."
+            }
+          },
+          "required": [
+            "request"
+          ]
+        }
+      },
+      "instructions": "You are release_reviewer, a test fixture agent. Use only your tools.",
+      "tools": [
+        "ghost_agent"
+      ]
+    }
+  ]
+}

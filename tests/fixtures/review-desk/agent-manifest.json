@@ -1,0 +1,37 @@
+{
+  "brand": "Fixture Review Desk",
+  "networks": [
+    {
+      "name": "review_toolbox",
+      "front_man": "release_reviewer",
+      "hocon": "./review_toolbox.network.json",
+      "description": "Test fixture network review_toolbox."
+    },
+    {
+      "name": "review_legacy",
+      "front_man": "release_reviewer",
+      "hocon": "./review_legacy.network.json",
+      "description": "Test fixture network review_legacy."
+    },
+    {
+      "name": "review_unwired",
+      "front_man": "release_reviewer",
+      "hocon": "./review_unwired.network.json",
+      "description": "Test fixture network review_unwired."
+    },
+    {
+      "name": "review_invalid",
+      "front_man": "release_reviewer",
+      "hocon": "./review_invalid.network.json",
+      "description": "Test fixture network review_invalid."
+    }
+  ],
+  "actions": {
+    "version": 1,
+    "bridge": "./bridge/action-bridge.html",
+    "agentTools": [
+      "review_release_card",
+      "get_desk_state"
+    ]
+  }
+}

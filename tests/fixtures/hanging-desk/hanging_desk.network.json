@@ -1,0 +1,37 @@
+{
+  "metadata": {
+    "description": "Toolbox network whose bridge never answers."
+  },
+  "llm_config": {
+    "model_name": "fixture-model"
+  },
+  "max_steps": 8,
+  "tools": [
+    {
+      "name": "release_reviewer",
+      "function": {
+        "description": "Reviews one release card.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "request": {
+              "type": "string",
+              "description": "The request in plain language."
+            }
+          },
+          "required": [
+            "request"
+          ]
+        }
+      },
+      "instructions": "You are release_reviewer, a test fixture agent. Use only your tools.",
+      "tools": [
+        "website_review_release_card"
+      ]
+    },
+    {
+      "name": "website_review_release_card",
+      "toolbox": "website_review_release_card"
+    }
+  ]
+}

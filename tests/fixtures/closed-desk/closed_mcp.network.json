@@ -1,0 +1,33 @@
+{
+  "metadata": {
+    "description": "Network whose only outside tool is an MCP server."
+  },
+  "llm_config": {
+    "model_name": "fixture-model"
+  },
+  "max_steps": 8,
+  "tools": [
+    {
+      "name": "diagnostician",
+      "function": {
+        "description": "Diagnoses a site.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "request": {
+              "type": "string",
+              "description": "The request in plain language."
+            }
+          },
+          "required": [
+            "request"
+          ]
+        }
+      },
+      "instructions": "You are diagnostician, a test fixture agent. Use only your tools.",
+      "tools": [
+        "https://mcp.fixture.test/mcp"
+      ]
+    }
+  ]
+}
