@@ -181,7 +181,7 @@ class SiteActions {
   static saveReleaseCardAction() {
     return {
       name: "save_release_card",
-      description: "Call it only when the visitor asks, or agrees to a suggestion. Saves the release card for one task that is not done, and puts the task in review. A card is one line: Title | Claim: one claim | Source: a link or none, at most 110 characters. A new card clears the last review. Returns the task with the card as saved, or ok false with a reason, such as a card that is too long.",
+      description: "Call it only when the visitor asks, or agrees to a suggestion. Saves the release card for one task that is not done, and puts the task in review. A card is one line: Title | Claim: one claim | Source: a link or none, at most 110 characters. A new card clears the last review. Returns the task with the card as saved, or ok false with a reason, such as a card that is too long or has hidden or look-alike characters.",
       effect: "write",
       inputSchema: {
         type: "object",

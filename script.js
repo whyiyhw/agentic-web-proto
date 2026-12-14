@@ -106,6 +106,21 @@ export class App {
   static MAX_CARD = 110;
 
   /**
+   * Characters a reader cannot see: format characters such as zero-width spaces, bidi
+   * controls, other controls, private-use and unassigned code points. Inside a word
+   * ("guaran<ZWSP>teed") they would hide it from the Reviewer's rules. The Review Desk
+   * sends such cards back too (R1, rules 2026-12-15.4); the page refuses them first.
+   */
+  static INVISIBLE = /[\p{Cf}\p{Cc}\p{Co}\p{Cn}]/u;
+
+  /**
+   * A word that mixes Latin letters with Cyrillic or Greek ones, such as "fаster" with a
+   * Cyrillic "а": it reads as English, but no English rule matches it. The same test as
+   * the Review Desk's R1.
+   */
+  static MIXED_SCRIPT = /(?=[\p{L}\p{M}]*\p{Script=Latin})(?=[\p{L}\p{M}]*[\p{Script=Cyrillic}\p{Script=Greek}])[\p{L}\p{M}]+/u;
+
+  /**
    * How long the direct call to the Reviewer's bridge may take, in milliseconds, for the
    * handshake and again for the answer.
    */
@@ -602,7 +617,8 @@ export class App {
 
   /**
    * Save the release card for one task, after checking it: the card is one line of at
-   * most MAX_CARD characters, kept in the form the Reviewer hashes. A new card clears the
+   * most MAX_CARD characters in plain text (no INVISIBLE character, no MIXED_SCRIPT
+   * word), kept in the form the Reviewer hashes. A new card clears the
    * last verdict, since that verdict was about other text, and puts the task in review.
    *
    * :param args: taskId and card.
@@ -625,6 +641,15 @@ export class App {
     }
     if (card.length > App.MAX_CARD) {
       return App.refusal(`The card is ${card.length} characters. Keep it to ${App.MAX_CARD} or fewer, so the visitor sees all of it on the Reviewer's consent card.`, "card");
+    }
+    const hidden = card.match(App.INVISIBLE);
+    if (hidden) {
+      const code = hidden[0].codePointAt(0).toString(16).toUpperCase().padStart(4, "0");
+      return App.refusal(`The card has an invisible character (U+${code}). Write it in plain text, with nothing hidden.`, "card");
+    }
+    const mixed = card.normalize("NFKC").match(App.MIXED_SCRIPT);
+    if (mixed) {
+      return App.refusal(`"${mixed[0]}" mixes Latin letters with Cyrillic or Greek ones. Retype it in plain Latin letters.`, "card");
     }
     // The task may have gone while the hash module loaded.
     if (this.tasks.get(task.id) !== task) {
