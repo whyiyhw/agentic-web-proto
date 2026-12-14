@@ -415,7 +415,9 @@ export class DemoReplay {
       for (const card of document.querySelectorAll("#ns-msgs .ns-consent")) {
         const allow = card.querySelector(".ns-consent-actions button[data-d='allow']");
         const sub = card.querySelector(".ns-consent-sub")?.textContent || "";
-        if (allow && host !== null && sub.startsWith(host)) {
+        // The card's subtitle is "host · …": compare the whole host, so the hired
+        // review.example.com does not also match review.example.com.evil.test.
+        if (allow && host !== null && sub.split(" · ")[0].trim() === host) {
           buttons.push(allow);
         }
       }
@@ -522,6 +524,9 @@ export class DemoReplay {
     } finally {
       clearInterval(DemoReplay.watcher);
       DemoReplay.watcher = null;
+      // No steps outlive the run: a message the visitor types later, or a run that
+      // failed halfway, never picks up a leftover step.
+      DemoReplay.script = null;
       DemoReplay.busy = false;
       DemoReplay.stopping = false;
       if (!DemoReplay.enabled) {
@@ -1118,7 +1123,9 @@ export class DemoReplay {
         : step ? String(step.text)
         : agent === "partner"
           ? "Demo Replay scripts only a Reviewer under the opc-release-review/1 contract. This site's agent needs a real model."
-          : "The scripted demo has no more steps for this agent.";
+          : DemoReplay.script === null
+            ? "Demo Replay is on, and it scripts only its own tour, so nothing is scripted for this message. Press the Replay button to turn it off and use the real model, or queue a preset to run the tour again."
+            : "The scripted demo has no more steps for this agent.";
       return {content: text, toolCalls: [], finishReason: "stop", usage: null, model: "demo-replay-script"};
     }
     const args = typeof step.arguments === "function" ? step.arguments(DemoReplay.state, request)
