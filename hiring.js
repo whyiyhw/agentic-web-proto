@@ -1299,8 +1299,8 @@ export class HiringBoard {
     if (position.key === "reviewer") {
       const onQuorum = contractor.networkUrl === HiringBoard.QUORUMBUS;
       const back = HiringBoard.swappedFrom ? HiringBoard.swappedFrom.name : Hiring.DEFAULT_HIRES.reviewer.name;
-      const swap = App.button(onQuorum ? `Swap back to ${back}` : "Swap to QuorumBus (advisory)",
-        onQuorum ? `Swap the Reviewer back to ${back}` : "Swap the Reviewer to QuorumBus, an advisory site, to see the dispatch lock",
+      const swap = App.button(onQuorum ? `Swap back to ${back}` : "Swap to QuorumBus (does not implement opc-release-review/1)",
+        onQuorum ? `Swap the Reviewer back to ${back}` : "Swap the Reviewer to QuorumBus, which does not implement opc-release-review/1, to see the dispatch lock",
         HiringBoard.swapQuorumBus);
       swap.classList.add("org-swap");
       actions.append(swap);
@@ -1394,7 +1394,7 @@ export class HiringBoard {
     }
     details.append(list);
     if (report.officialCheckerWouldSay) {
-      details.append(el("p", `Official checker would say: ${report.officialCheckerWouldSay.note}`, report.officialCheckerWouldSay.misreport ? "org-checker misreport" : "org-checker"));
+      details.append(el("p", `Official checker would say: ${report.officialCheckerWouldSay.note}`, report.officialCheckerWouldSay.differs ? "org-checker differs" : "org-checker"));
     }
     if (report.diagnostics.length) {
       details.append(el("p", `Diagnostics: ${report.diagnostics.join(", ")}`, "org-meta"));

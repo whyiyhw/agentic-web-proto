@@ -16,11 +16,12 @@
 //
 // The static checks follow the official agentify-website skill's
 // scripts/check_partner.mjs (Copyright Cognizant Technology Solutions, Apache License
-// 2.0); the CORS and URL-form rules are adapted from its PartnerCheck class. The probe
-// differs from that checker in one place on purpose: a network file without toolbox
-// agents gives every agent every shared action (runtime/runner.js, namesWebsiteToolbox),
-// while check_partner.mjs reports those agents as reaching "nothing beyond the partner's
-// own agents". The probe follows the runtime and says when the checker would misreport.
+// 2.0); the CORS and URL-form rules are adapted from its PartnerCheck class. The two
+// describe one kind of network differently: in a legacy network, one without toolbox
+// agents, the runtime gives every agent every shared action (runtime/runner.js,
+// namesWebsiteToolbox), while check_partner.mjs, which reads the network file alone,
+// lists those agents with "nothing beyond the partner's own agents". The probe grades by
+// the runtime and notes "legacy network (checker differs)" for such a network.
 
 import { ActionBridgeClient, sameOriginAsset } from "./runtime/action-transport.js";
 import { ActionRegistry, validateData } from "./runtime/actions.js";
@@ -215,16 +216,17 @@ export class ContractorProbe {
   static MAX_TOOLS = 100;
 
   /**
-   * The reasons an advisory grade names. "checker misreport" is a note that does not
-   * change the grade: the official check_partner.mjs describes this network's agents
-   * differently from what the runtime gives them.
+   * The reasons an advisory grade names. "legacy network (checker differs)" is a note
+   * that does not change the grade: in a network without toolbox agents, the official
+   * check_partner.mjs lists the agents' tools differently from what the runtime gives
+   * them.
    */
   static DIAGNOSTICS = {
     unavailable: "bridge unavailable",
     timedOut: "timed out",
     mismatch: "contract mismatch",
     mcpOnly: "mcp only",
-    misreport: "checker misreport",
+    differs: "legacy network (checker differs)",
   };
 
   /**
@@ -250,7 +252,8 @@ export class ContractorProbe {
    *   checks, sharedActions, wiring, agentWired, officialCheckerWouldSay, links,
    *   diagnostics, summary, totalMs}. checks are {id, ok, ms, detail}. diagnostics name
    *   why a candidate is advisory ("bridge unavailable", "timed out", "contract mismatch",
-   *   "mcp only"), plus "checker misreport", a note that never changes the tier.
+   *   "mcp only"), plus "legacy network (checker differs)", a note that never changes
+   *   the tier.
    * :raises RangeError: When the position is not a key of POSITIONS.
    */
   static async probe(networkUrl, {
@@ -556,8 +559,8 @@ export class ContractorProbe {
       report.wiring = ContractorProbe.wiring(network, manifest, report.sharedActions);
       report.agentWired = report.wiring.agentWired;
       report.officialCheckerWouldSay = ContractorProbe.checkerView(network, report.wiring, manifest, { confirmed: true });
-      if (report.officialCheckerWouldSay.misreport) {
-        diagnostics.push(ContractorProbe.DIAGNOSTICS.misreport);
+      if (report.officialCheckerWouldSay.differs) {
+        diagnostics.push(ContractorProbe.DIAGNOSTICS.differs);
       }
       const given = Object.values(report.wiring.agents).some((names) => names.length);
       ContractorProbe.record(report.checks, "wiring", given, t0, ContractorProbe.describeWiring(report.wiring));
@@ -779,8 +782,8 @@ export class ContractorProbe {
    * :param manifest: The partner's manifest.
    * :param options: {confirmed}: true when wiring comes from the bridge's real catalog,
    *   false when it is the most the manifest allows.
-   * :return: {agents, misreport, note}. agents maps each agent to the lines the checker
-   *   prints under it. misreport is true when an agent that the runtime gives website
+   * :return: {agents, differs, note}. agents maps each agent to the lines the checker
+   *   prints under it. differs is true when an agent that the runtime gives website
    *   actions is shown with no website action at all.
    */
   static checkerView(network, wiring, manifest, { confirmed }) {
@@ -816,15 +819,15 @@ export class ContractorProbe {
         missed.push(spec.name);
       }
     }
-    const misreport = missed.length > 0;
+    const differs = missed.length > 0;
     let note = "The official checker's description matches the runtime.";
-    if (misreport) {
+    if (differs) {
       const actions = [...new Set(missed.flatMap((name) => wiring.agents[name]))].join(", ");
       note = confirmed
         ? `check_partner.mjs shows ${missed.join(", ")} with no website action, but this network has no toolbox agents, so the runtime gives each of them every shared action: ${actions}.`
         : `This network has no toolbox agents, so the runtime gives every agent each action the bridge shares from actions.agentTools (${actions}); check_partner.mjs would show ${missed.join(", ")} with no website action.`;
     }
-    return { agents, misreport, note };
+    return { agents, differs, note };
   }
 
   /**

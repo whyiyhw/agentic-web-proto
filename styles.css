@@ -1431,7 +1431,7 @@ nav .spec-link:hover { color: var(--ink); border-color: var(--muted); background
 .check-ms { text-align: right; color: var(--muted); }
 .check-detail { color: var(--ink-soft); }
 .org-checker { color: var(--ink-soft); }
-.org-checker.misreport { font-weight: 700; color: #8a5a12; }
+.org-checker.differs { font-weight: 700; color: #8a5a12; }
 .org-paste label { margin: 10px 0 4px; font-size: .85rem; }
 .org-paste-row { display: flex; gap: 8px; }
 .org-paste-row input { flex: 1; min-width: 0; padding: 8px 12px; font-size: .9rem; }

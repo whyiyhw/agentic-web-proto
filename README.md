@@ -71,7 +71,8 @@ Hire, swap and fire are buttons on the board. A hire binds the link slot in page
 Firing unbinds it in both and removes the origin from the runtime's allowed peers. When the
 page opens, Review Desk (Reviewer) and Rayo (Recruiter) are already hired and are
 interviewed again in the background. The Reviewer box has a one-click "Swap to QuorumBus
-(advisory)", which shows the dispatch gate lock, and "Swap back".
+(does not implement opc-release-review/1)", which shows the dispatch gate lock, and
+"Swap back".
 
 The Recruiter searches the open agentic web. The front desk passes the network URLs from
 its answer to `add_candidates`, which keeps only valid network URLs and lists them on the
@@ -153,8 +154,9 @@ neither; the hiring board binds them in the visitor's browser.
   model (the site-paid proxy, or the visitor's own key), and each partner agent stops at
   this site's step limit. It gets only the request text, no chat history, and only the
   actions its own bridge shares with this site's origin. Those actions run on the
-  partner's origin. A call costs more than the card's token estimate: one partner call
-  used about 2,500 tokens in the official test.
+  partner's origin. A call costs more than the card's token estimate: the skill's
+  `references/linking.md` (line 83) reports about 2,500 tokens for one partner call in a
+  test.
 - **Writes.** None of these partners shares a write with this site. A partner that did
   would open its own window for the visitor to fill in, and the chat would get only a
   reference.
@@ -225,7 +227,7 @@ const report = await ContractorProbe.probe("https://review.whyiyhw.com/review_de
   position: "reviewer",          // a key of POSITIONS: "reviewer" or "recruiter"
 });
 // report.tier: "qualified" | "advisory" | "unreachable"
-// report.diagnostics: why a candidate is advisory, plus "checker misreport" (a note only)
+// report.diagnostics: why a candidate is advisory, plus "legacy network (checker differs)" (a note only)
 // report.checks: [{id, ok, ms, detail}], one per check, with its time
 // report.sharedActions, report.wiring: what the bridge shares, and which agent gets it
 // report.officialCheckerWouldSay: what check_partner.mjs prints for this network
@@ -249,14 +251,15 @@ Node's fetch does not enforce CORS. It prints each check with its time and what 
 network's agents could reach. Exit code: 0 when the static layer passes, 1 when the
 candidate is unreachable, 2 on a bad argument.
 
-**A note on the official checker.** The static checks follow the official
-`check_partner.mjs` (agentify-website skill, Apache-2.0). They differ in one case. A
-network built before toolbox agents (a legacy network, with no toolbox entries) gives
-each of its agents every action its bridge shares (`runtime/runner.js`, `buildToolTable`).
-For those agents, `check_partner.mjs` prints "nothing beyond the partner's own agents",
-which reads as chat-only. The probe grades by the runtime's rule and adds the diagnostic
-`checker misreport` when the checker's description differs. In a live scan of the
-official directory on 2026-12-14, 81 of 129 sites were legacy networks.
+**Legacy networks and the official checker.** The static checks follow the official
+`check_partner.mjs` (agentify-website skill, Apache-2.0). The two describe one kind of
+network differently. In a network built before toolbox agents (a legacy network, with no
+toolbox entries), the runtime gives each agent every action the bridge shares
+(`runtime/runner.js`, `buildToolTable`). `check_partner.mjs` reads the network file only,
+so it lists such an agent with "nothing beyond the partner's own agents". The probe grades
+by what the runtime gives and adds the note `legacy network (checker differs)`, which never
+changes the tier. In our scan of the official directory on 2026-12-14 (a live probe of all
+129 listed sites, called from https://fleet.whyiyhw.com), 81 were legacy networks.
 
 ## Demo Replay and kiosk
 

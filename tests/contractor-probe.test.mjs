@@ -162,10 +162,10 @@ test("static layer passes a toolbox network and wires each action to the agent t
   ]);
   assert.equal(report.wiring.mode, "toolbox");
   assert.deepEqual(report.wiring.agents, { release_reviewer: ["review_release_card"], desk_clerk: ["get_desk_state"] });
-  assert.equal(report.officialCheckerWouldSay.misreport, false);
+  assert.equal(report.officialCheckerWouldSay.differs, false);
 });
 
-test("static layer: a legacy network gives every agent every action, and the official checker would misreport it", async () => {
+test("static layer: a legacy network gives every agent every action, and the official checker describes it differently", async () => {
   const { report } = await ContractorProbe.inspect("https://review-desk.fixture.test/review_legacy", options());
   assert.equal(report.tier, null);
   assert.equal(report.wiring.mode, "legacy-all");
@@ -175,7 +175,7 @@ test("static layer: a legacy network gives every agent every action, and the off
     desk_clerk: ["review_release_card", "get_desk_state"],
   });
   const view = report.officialCheckerWouldSay;
-  assert.equal(view.misreport, true);
+  assert.equal(view.differs, true);
   assert.deepEqual(view.agents.desk_clerk, [ContractorProbe.NOTHING_BEYOND]);
   assert.match(view.note, /no toolbox agents/);
 });
@@ -289,17 +289,17 @@ test("qualified reviewer on a toolbox network: the work samples pass", async () 
   assert.equal(check(report, "sample:pass-card").ok, true);
   assert.equal(check(report, "sample:send-back-card").ok, true);
   assert.deepEqual(report.diagnostics, []);
-  assert.equal(report.officialCheckerWouldSay.misreport, false);
+  assert.equal(report.officialCheckerWouldSay.differs, false);
   for (const item of report.checks) {
     assert.ok(Number.isInteger(item.ms) && item.ms >= 0);
   }
 });
 
-test("qualified reviewer on a legacy network, with the checker misreport noted", async () => {
+test("qualified reviewer on a legacy network, with the checker-differs note", async () => {
   const report = await ContractorProbe.probe("https://review-desk.fixture.test/review_legacy", options({ position: "reviewer" }));
   assert.equal(report.tier, "qualified", report.summary);
   assert.equal(report.agentWired, "legacy-all");
-  assert.deepEqual(report.diagnostics, ["checker misreport"]);
+  assert.deepEqual(report.diagnostics, ["legacy network (checker differs)"]);
   assert.match(report.officialCheckerWouldSay.note, /runtime gives each of them every shared action/);
 });
 
@@ -361,7 +361,7 @@ test("recruiter: qualified on search_agentic_web; the same site is a contract mi
   assert.equal(check(recruiter, "sample:search").ok, true);
   const reviewer = await ContractorProbe.probe("https://recruiter.fixture.test/recruiter_desk", options({ position: "reviewer" }));
   assert.equal(reviewer.tier, "advisory");
-  assert.deepEqual(reviewer.diagnostics, ["checker misreport", "contract mismatch"]);
+  assert.deepEqual(reviewer.diagnostics, ["legacy network (checker differs)", "contract mismatch"]);
 });
 
 test("without work samples a recruiter still qualifies and a reviewer does not", async () => {
@@ -487,7 +487,7 @@ function runCli(args) {
   });
 }
 
-test("CLI: static grade, wiring by the legacy rule, and the checker misreport note", async () => {
+test("CLI: static grade, wiring by the legacy rule, and the checker-differs note", async () => {
   const server = await serveFixture("review-desk", 8147);
   try {
     const text = await runCli(["http://127.0.0.1:8147/review_legacy", "--origin", "https://fleet.example", "--position", "reviewer"]);
@@ -495,13 +495,13 @@ test("CLI: static grade, wiring by the legacy rule, and the checker misreport no
     assert.match(text.stdout, /Static grade: REACHABLE/);
     assert.match(text.stdout, /legacy rule/);
     assert.match(text.stdout, /- desk_clerk: review_release_card, get_desk_state/);
-    assert.match(text.stdout, /NOTE: check_partner.mjs would misreport this network/);
+    assert.match(text.stdout, /NOTE: legacy network \(checker differs\)/);
     assert.match(text.stdout, /can qualify as Reviewer/);
     const json = await runCli(["http://127.0.0.1:8147/review_toolbox", "--origin", "https://fleet.example", "--json"]);
     const report = JSON.parse(json.stdout);
     assert.equal(report.staticGrade, "reachable");
     assert.equal(report.wiring.mode, "toolbox");
-    assert.equal(report.officialCheckerWouldSay.misreport, false);
+    assert.equal(report.officialCheckerWouldSay.differs, false);
     const bad = await runCli(["http://127.0.0.1:8147/review_invalid", "--origin", "https://fleet.example"]);
     assert.equal(bad.code, 1);
     assert.match(bad.stdout, /Static grade: UNREACHABLE/);

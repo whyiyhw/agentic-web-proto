@@ -39,15 +39,15 @@ const site = (name, network) => `http://localhost:${SITES[name]}/${network}`;
 const CASES = [
   ["qualified reviewer, toolbox network", site("review-desk", "review_toolbox"), "reviewer", "qualified", [],
     (r) => r.agentWired === "toolbox" && r.checks.some((c) => c.id === "sample:send-back-card" && c.ok)],
-  ["qualified reviewer, legacy network", site("review-desk", "review_legacy"), "reviewer", "qualified", ["checker misreport"],
-    (r) => r.agentWired === "legacy-all" && r.officialCheckerWouldSay.misreport === true],
+  ["qualified reviewer, legacy network", site("review-desk", "review_legacy"), "reviewer", "qualified", ["legacy network (checker differs)"],
+    (r) => r.agentWired === "legacy-all" && r.officialCheckerWouldSay.differs === true],
   ["advisory: review shared but wired to no agent", site("review-desk", "review_unwired"), "reviewer", "advisory", ["contract mismatch"],
     (r) => r.agentWired === "toolbox"],
-  ["advisory: forged reviewer fails the work sample", site("forged-desk", "forged_desk"), "reviewer", "advisory", ["checker misreport", "contract mismatch"],
+  ["advisory: forged reviewer fails the work sample", site("forged-desk", "forged_desk"), "reviewer", "advisory", ["legacy network (checker differs)", "contract mismatch"],
     (r) => /not the SHA-256/.test(r.checks.find((c) => c.id === "sample:pass-card").detail)],
-  ["qualified recruiter, no links.json", site("recruiter", "recruiter_desk"), "recruiter", "qualified", ["checker misreport"],
+  ["qualified recruiter, no links.json", site("recruiter", "recruiter_desk"), "recruiter", "qualified", ["legacy network (checker differs)"],
     (r) => r.checks.find((c) => c.id === "links").ok && r.checks.some((c) => c.id === "sample:search" && c.ok)],
-  ["advisory: recruiter hired as reviewer", site("recruiter", "recruiter_desk"), "reviewer", "advisory", ["checker misreport", "contract mismatch"], null],
+  ["advisory: recruiter hired as reviewer", site("recruiter", "recruiter_desk"), "reviewer", "advisory", ["legacy network (checker differs)", "contract mismatch"], null],
   ["advisory: bridge shares nothing with this origin", site("closed-desk", "closed_desk"), "reviewer", "advisory", ["contract mismatch"],
     (r) => r.sharedActions.length === 0 && r.agentWired === "none"],
   ["advisory: MCP tools only", site("closed-desk", "closed_mcp"), "reviewer", "advisory", ["mcp only"], null],
@@ -65,7 +65,7 @@ const CASES = [
 ];
 
 const LIVE = [
-  ["QuorumBus as reviewer", "https://marsone507-jpg.github.io/quorumbus/quorum_bus", "reviewer", "advisory", ["checker misreport", "contract mismatch"]],
+  ["QuorumBus as reviewer", "https://marsone507-jpg.github.io/quorumbus/quorum_bus", "reviewer", "advisory", ["legacy network (checker differs)", "contract mismatch"]],
   ["Rayo as recruiter", "https://akshit9162.github.io/rayo/rayo", "recruiter", "qualified", []],
   ["Shutdown Clerk as reviewer", "https://shutdown-clerk.pages.dev/shutdown_clerk", "reviewer", "advisory", ["contract mismatch"]],
 ];

@@ -13,8 +13,10 @@
 // shares: run contractor-probe.js in a browser on the caller's origin for the full grade.
 //
 // It also says when the official check_partner.mjs (agentify-website skill, Apache-2.0)
-// would misreport the network: a network without toolbox agents gives every agent every
-// shared action, which that checker shows as "nothing beyond the partner's own agents".
+// describes the network differently from the runtime: in a legacy network, one without
+// toolbox agents, the runtime gives every agent every shared action, while that checker,
+// which reads the network file alone, lists such an agent with "nothing beyond the
+// partner's own agents".
 // Exit code: 0 when the static layer passes, 1 when the candidate is unreachable, 2 on a
 // bad argument.
 
@@ -236,8 +238,8 @@ class ContractorProbeCli {
     for (const [agent, lines] of Object.entries(report.officialCheckerWouldSay.agents)) {
       print(`  - ${agent}: ${lines.join("; ")}`);
     }
-    if (report.officialCheckerWouldSay.misreport) {
-      print(`NOTE: check_partner.mjs would misreport this network. ${report.officialCheckerWouldSay.note}`);
+    if (report.officialCheckerWouldSay.differs) {
+      print(`NOTE: legacy network (checker differs). ${report.officialCheckerWouldSay.note}`);
     }
     print("");
     print(`For the full grade, run ContractorProbe.probe() from contractor-probe.js on a page at ${report.callerOrigin}.`);
