@@ -412,7 +412,7 @@ export class AssistantMount {
     const content = {
       ...AssistantMount.DIALOGS.verify_release_card,
       details: {
-        "Sent to": `${reviewer.origin} (${reviewer.name}, the hired Reviewer)`,
+        "Sent to": `${reviewer.origin}, the hired Reviewer (calls itself “${reviewer.name}”)`,
         "Card": card,
         "Task": taskId,
       },

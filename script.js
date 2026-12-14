@@ -407,7 +407,7 @@ export class App {
           const contractor = Hiring.contractor(agent.id);
           article.append(App.element("p", contractor === null
             ? "Vacant: hire a site on the hiring board."
-            : `Held by ${contractor.name} · ${new URL(contractor.origin).host} · ${contractor.tier}`, "roster-holder"));
+            : `Held by ${Hiring.label(contractor)} · ${contractor.tier}`, "roster-holder"));
         }
         list.append(article);
       }
@@ -940,7 +940,7 @@ export class App {
       return App.refusal("No Reviewer is hired, so no card can be verified.", "review");
     }
     if (reviewer.tier !== "qualified") {
-      return App.refusal(`Hire a Reviewer that gives verifiable verdicts: ${reviewer.origin} is ${reviewer.tier}, with no sign-off.`, "review");
+      return App.refusal(`Hire a Reviewer whose verdict this page can fetch from its bridge: ${reviewer.origin} is ${reviewer.tier}, with no sign-off.`, "review");
     }
     for (const task of this.tasks.values()) {
       const problem = App.cardProblem(task, reviewer);

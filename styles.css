@@ -1371,6 +1371,7 @@ nav .spec-link:hover { color: var(--ink); border-color: var(--muted); background
 .org-kind { font-size: .72rem; font-weight: 800; letter-spacing: .12em; text-transform: uppercase; color: var(--muted); }
 .org-who { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin-top: 8px; }
 .org-who strong { font-size: 1.05rem; font-weight: 800; }
+.org-who .self-name { font-size: .85rem; color: var(--muted); }
 .tier-badge {
   padding: 1px 10px;
   border: 1px solid var(--line);

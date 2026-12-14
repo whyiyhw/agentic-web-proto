@@ -274,7 +274,7 @@ export class SpecInspector {
       } else {
         const url = document.createElement("code");
         url.textContent = contractor.networkUrl;
-        value.append(url, ` → ${contractor.name}, ${contractor.tier}. Contract ${position.contract}.`);
+        value.append(url, ` → ${Hiring.label(contractor)}, ${contractor.tier}. Contract ${position.contract}.`);
       }
       rows.push(term, value);
     }

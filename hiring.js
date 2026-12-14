@@ -324,6 +324,19 @@ export class Hiring {
   }
 
   /**
+   * Name a contractor or candidate for people: its host first, which the browser
+   * vouches for, then the name its network gives itself, which anyone can write (a
+   * site on any host can call itself "Review Desk").
+   *
+   * :param record: A contractor or candidate, with origin and name.
+   * :return: Text such as 'review.whyiyhw.com (calls itself "Review Desk")'.
+   */
+  static label(record) {
+    const host = new URL(record.origin).host;
+    return record.name && record.name !== host ? `${host} (calls itself “${record.name}”)` : host;
+  }
+
+  /**
    * Find the contractor on a host. The runtime names a partner by host (host:port) on
    * its consent cards and in its trace.
    *
@@ -1054,7 +1067,7 @@ export class HiringBoard {
     const found = HiringBoard.hireRecord(position, networkUrl);
     const result = problem ? {ok: false, reason: problem} : Hiring.hire(position, found.record);
     HiringBoard.say(position, result.ok
-      ? `Hired ${result.contractor.name} (${new URL(result.contractor.origin).host}) as ${Hiring.POSITIONS[position].title}. ${result.note}`
+      ? `Hired ${Hiring.label(result.contractor)} as ${Hiring.POSITIONS[position].title}. ${result.note}`
       : result.reason);
   }
 
@@ -1067,7 +1080,7 @@ export class HiringBoard {
   static fireFromBoard(position) {
     const result = Hiring.fire(position);
     HiringBoard.say(position, result.fired
-      ? `Fired ${result.fired.name}. Its link is unbound: it gets no more calls until someone is hired.`
+      ? `Fired ${Hiring.label(result.fired)}. Its link is unbound: it gets no more calls until someone is hired.`
       : "Nobody held this position.");
   }
 
@@ -1093,7 +1106,7 @@ export class HiringBoard {
     Hiring.state.swappedFrom = back ? null : current && current.networkUrl;
     Hiring.save();
     HiringBoard.say("reviewer", back
-      ? `Swapped back to ${result.contractor.name} (${result.contractor.tier}, interviewed ${HiringBoard.time(result.contractor.interviewedAt)}). ${result.note}`.trim()
+      ? `Swapped back to ${Hiring.label(result.contractor)} (${result.contractor.tier}, interviewed ${HiringBoard.time(result.contractor.interviewedAt)}). ${result.note}`.trim()
       : `Swapped to QuorumBus. ${result.note}`);
   }
 
@@ -1432,13 +1445,18 @@ export class HiringBoard {
     const result = found && found.record.interviewedAt === contractor.interviewedAt ? found : null;
     const parts = [];
     const who = el("div", undefined, "org-who");
-    who.append(el("strong", contractor.name), el("span", new URL(contractor.origin).host, "domain-badge"), HiringBoard.tierBadge(contractor.tier));
+    // The host first: the browser vouches for it. The name is the network's own claim.
+    who.append(el("strong", new URL(contractor.origin).host, "domain-badge"));
+    if (contractor.name && contractor.name !== new URL(contractor.origin).host) {
+      who.append(el("span", `calls itself “${contractor.name}”`, "self-name"));
+    }
+    who.append(HiringBoard.tierBadge(contractor.tier));
     parts.push(who);
     let sign = "";
     if (!position.signs) {
       sign = "No sign-off: it only suggests.";
     } else if (contractor.tier === "qualified") {
-      sign = `Gives a verifiable verdict: this page asks its bridge itself, so its pass can unlock the dispatch (rules ${contractor.policyVersion}).`;
+      sign = `Signs off: this page fetches its verdict straight from its bridge, so no model can change it, and its pass can unlock the dispatch (rules ${contractor.policyVersion}). A pass means the card meets these rules, not that the claim is true.`;
     } else {
       sign = "No sign-off: its verdict cannot be checked by this page, so the dispatch stays locked.";
     }
@@ -1483,16 +1501,16 @@ export class HiringBoard {
       parts.push(HiringBoard.reportDetails(result.report));
     }
     const actions = el("div", undefined, "org-actions");
-    const again = App.button("Interview", `Interview ${contractor.name} again for ${position.title}`,
+    const again = App.button("Interview", `Interview ${Hiring.label(contractor)} again for ${position.title}`,
       () => HiringBoard.interview(position.key, contractor.networkUrl));
     again.disabled = HiringBoard.pending.has(key);
-    actions.append(again, App.button("Fire", `Fire ${contractor.name} from ${position.title}`,
+    actions.append(again, App.button("Fire", `Fire ${Hiring.label(contractor)} from ${position.title}`,
       () => HiringBoard.fireFromBoard(position.key)));
     if (position.key === "reviewer") {
       const onQuorum = contractor.networkUrl === HiringBoard.QUORUMBUS;
       const backUrl = Hiring.state.swappedFrom || Hiring.DEFAULT_HIRES.reviewer.networkUrl;
       const backRecord = HiringBoard.hireRecord("reviewer", backUrl);
-      const back = backRecord ? backRecord.record.name : new URL(backUrl).host;
+      const back = new URL(backUrl).host;
       const swap = App.button(onQuorum ? `Swap back to ${back}` : "Swap to QuorumBus (does not implement opc-release-review/1)",
         onQuorum ? `Swap the Reviewer back to ${back}` : "Swap the Reviewer to QuorumBus, which does not implement opc-release-review/1, to see the dispatch lock",
         HiringBoard.swapQuorumBus);
@@ -1521,7 +1539,11 @@ export class HiringBoard {
     const found = HiringBoard.hireRecord(position.key, candidate.networkUrl);
     const row = el("li", undefined, "org-candidate");
     const who = el("div", undefined, "org-who");
-    who.append(el("strong", found && found.record.name ? found.record.name : candidate.name), el("span", new URL(candidate.origin).host, "domain-badge"));
+    const name = found && found.record.name ? found.record.name : candidate.name;
+    who.append(el("strong", new URL(candidate.origin).host, "domain-badge"));
+    if (name && name !== new URL(candidate.origin).host) {
+      who.append(el("span", `calls itself “${name}”`, "self-name"));
+    }
     const pending = HiringBoard.pending.has(key);
     if (pending) {
       who.append(el("span", "Interviewing…", "tier-badge pending"));
@@ -1539,7 +1561,7 @@ export class HiringBoard {
     }
     const isCurrent = contractor !== null && contractor.networkUrl === candidate.networkUrl;
     const actions = el("div", undefined, "org-actions");
-    const interview = App.button("Interview", `Interview ${candidate.name} for ${position.title}`,
+    const interview = App.button("Interview", `Interview ${Hiring.label(candidate)} for ${position.title}`,
       () => HiringBoard.interview(position.key, candidate.networkUrl));
     interview.disabled = pending;
     actions.append(interview);
@@ -1547,7 +1569,7 @@ export class HiringBoard {
       actions.append(el("span", `Holds the position`, "org-why"));
     } else {
       const label = contractor === null ? "Hire" : "Swap";
-      const hire = App.button(label, `${label} ${candidate.name} as ${position.title}`,
+      const hire = App.button(label, `${label} ${Hiring.label(candidate)} as ${position.title}`,
         () => HiringBoard.hireFromBoard(position.key, candidate.networkUrl));
       hire.classList.add("org-hire");
       const problem = HiringBoard.hireProblem(position.key, candidate.networkUrl);

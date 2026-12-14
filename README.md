@@ -43,7 +43,11 @@ shows, so the visitor sees everything the Reviewer receives.
 The hiring board, near the top of the page, has one box per hired position. Each box is
 an origin: its border is the boundary between this site and the hired one. It shows the
 contractor's domain, tier, budget and tools, plus the candidates. While a call runs, the
-line to that box lights up.
+line to that box lights up. Every contractor and candidate is named by its host first,
+which the browser vouches for; the name its network gives itself comes after, as
+"calls itself …", because any site can call itself "Review Desk". A qualified Reviewer's
+box says its verdict is fetched by this page straight from its bridge, so no model can
+change it; a pass means the card meets the published rules, not that its claim is true.
 
 Before a hire, the page **interviews** the candidate with `contractor-probe.js`:
 
