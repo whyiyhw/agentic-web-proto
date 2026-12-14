@@ -80,14 +80,19 @@ board. Nobody is hired until the visitor interviews a candidate and presses Hire
 
 ### Budgets
 
-Each hired site takes at most **3 calls per visit**, counted per origin in `site.js`'s
-consent hook:
+Each site that gets a consent card takes at most **3 calls per visit**, counted per host
+in `site.js`'s consent hook. That covers the hired sites and the sites their own networks
+call: a hired Reviewer that calls a third site gets the visitor a card for that site too,
+and that host has its own budget. The status line names it as "a partner of" the hired
+site.
 
 - Only **Allow** costs a call. Decline is free.
 - **Always allow** is hidden on the consent card. An "always" answer counts as a single
   allow, so the runtime never stores it and keeps asking.
 - A 4th call is refused before any card is shown. The status line above the chat and the
   position's box both say `Budget reached (3/3) — call blocked before consent`.
+- A contractor fired or replaced while its card is open is not charged when the visitor
+  then presses Allow: the page declines the call and says why.
 - `get_hiring_state` returns each contractor's budget and `blocked_this_turn`, the calls
   the page blocked during the current visitor message. The runtime tells the model only
   that the visitor declined, so the front desk reads this to tell a used-up budget from a

@@ -258,7 +258,7 @@ class SiteActions {
   static getHiringStateAction() {
     return {
       name: "get_hiring_state",
-      description: "Read the hired positions (Reviewer, Recruiter): each contractor's name, site link, origin, tier and how many of its calls this visit has used, plus blocked_this_turn, the calls to a contractor this page stopped in this visitor message, and the candidate sites waiting for an interview. Call it after a Reviewer or Recruiter call did not answer, and before naming a contractor's site.",
+      description: "Read the hired positions (Reviewer, Recruiter): each contractor's name, site link, origin, tier and how many of its calls this visit has used; partners, the sites a hired site's own network called, each with its host and budget; blocked_this_turn, the calls this page stopped in this visitor message, each with its host and reason; and the candidate sites waiting for an interview. Call it after a Reviewer or Recruiter call did not answer, and before naming a contractor's site.",
       effect: "read",
       inputSchema: {
         type: "object",

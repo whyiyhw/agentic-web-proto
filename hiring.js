@@ -21,10 +21,13 @@
 //   Hiring.regrade(position, record) Update the current contractor from a new interview of
 //                                    the same network, whatever its tier.
 //   Hiring.fire(position)            Leave a position empty.
-//   Hiring.budget(origin)            {used, limit} for one contractor origin.
-//   Hiring.charge(origin)            Count one engagement once the visitor allowed it;
-//                                    refuses at the limit and records the block.
-//   Hiring.block(origin, reason)     Record a call the page stopped in this visitor turn.
+//   Hiring.budget(host)              {used, limit} for one partner host (host:port). Every
+//                                    host that gets a consent card has one: a hired
+//                                    contractor, and the partners its own network calls.
+//   Hiring.charge(host, partnerOf)   Count one call once the visitor allowed it; refuses
+//                                    at the limit and records the block.
+//   Hiring.block(host, reason, partnerOf)
+//                                    Record a call the page stopped in this visitor turn.
 //   Hiring.startTurn()               Clear blocked_this_turn; call it on each visitor message.
 //   Hiring.addCandidates(urls, from, position)
 //                                    Keep the valid network URLs as candidates.
@@ -56,8 +59,8 @@
 // busy) before it charges, so Replay needs no wiring here.
 
 /**
- * Keeps the hired positions, the per-contractor budget and the candidate list in page
- * memory for this visit.
+ * Keeps the hired positions, the per-host budgets and the candidate list in page memory
+ * for this visit.
  */
 export class Hiring {
   /**
@@ -86,7 +89,8 @@ export class Hiring {
   };
 
   /**
-   * How many engagements one contractor origin may take in one visit.
+   * How many calls one partner host may take in one visit: a hired contractor, or a site
+   * a hired contractor's own network calls (both get a consent card).
    */
   static BUDGET_LIMIT = 3;
 
@@ -159,8 +163,8 @@ export class Hiring {
   static state = Hiring.initialState();
 
   /**
-   * Build the state the page opens with: the default hires, empty budgets, no blocked
-   * calls and the default candidates.
+   * Build the state the page opens with: the default hires, empty budgets, no partners of
+   * hired sites, no blocked calls and the default candidates.
    *
    * :return: The state.
    */
@@ -182,6 +186,7 @@ export class Hiring {
     return {
       contractors: JSON.parse(JSON.stringify(Hiring.DEFAULT_HIRES)),
       budgets: new Map(),
+      partners: new Map(),
       blockedThisTurn: [],
       candidates: candidates,
     };
@@ -208,7 +213,7 @@ export class Hiring {
 
   /**
    * Find the contractor on a host. The runtime names a partner by host (host:port) on
-   * its consent cards and in its trace, while budgets count by origin.
+   * its consent cards and in its trace.
    *
    * :param host: The host, such as review.whyiyhw.com or localhost:8150.
    * :return: {position, contractor} for the first position held from that host, or null.
@@ -344,44 +349,59 @@ export class Hiring {
   }
 
   /**
-   * Read one contractor origin's budget.
+   * Read one partner host's budget.
    *
-   * :param origin: The contractor's origin.
+   * :param host: The host (host:port), as the runtime's consent card names it.
    * :return: {used, limit}.
    */
-  static budget(origin) {
-    return {used: Hiring.state.budgets.get(origin) || 0, limit: Hiring.BUDGET_LIMIT};
+  static budget(host) {
+    return {used: Hiring.state.budgets.get(host) || 0, limit: Hiring.BUDGET_LIMIT};
   }
 
   /**
-   * Count one engagement for a contractor origin. Call it once the visitor allowed the
-   * call, so a declined call costs nothing. At the limit it counts nothing, records the
-   * block in blocked_this_turn and refuses.
+   * Count one call to a partner host. Call it once the visitor allowed the call, so a
+   * declined call costs nothing. At the limit it counts nothing, records the block in
+   * blocked_this_turn and refuses.
    *
-   * :param origin: The contractor's origin.
+   * :param host: The host the consent card names.
+   * :param partnerOf: For a host nobody hired, the host of the hired site whose network
+   *   called it, or null.
    * :return: {ok: true, used, limit}, or {ok: false, reason, used, limit}.
    */
-  static charge(origin) {
-    const {used, limit} = Hiring.budget(origin);
+  static charge(host, partnerOf = null) {
+    const {used, limit} = Hiring.budget(host);
     if (used >= limit) {
       const reason = `Budget reached (${used}/${limit}) — call blocked before consent`;
-      Hiring.block(origin, reason);
+      Hiring.block(host, reason, partnerOf);
       return {ok: false, reason: reason, used: used, limit: limit};
     }
-    Hiring.state.budgets.set(origin, used + 1);
+    if (partnerOf) {
+      Hiring.state.partners.set(host, partnerOf);
+    }
+    Hiring.state.budgets.set(host, used + 1);
     Hiring.changed();
     return {ok: true, used: used + 1, limit: limit};
   }
 
   /**
-   * Record a call to a contractor that the page stopped in this visitor turn, so the
-   * assistant can tell a budget stop from a visitor's "no".
+   * Record a call to a partner host that the page stopped in this visitor turn, so the
+   * assistant can tell a stop by the page from a visitor's "no".
    *
-   * :param origin: The contractor's origin.
+   * :param host: The host the consent card names.
    * :param reason: Why the page stopped it.
+   * :param partnerOf: For a host nobody hired, the hired site's host that called it.
    */
-  static block(origin, reason) {
-    Hiring.state.blockedThisTurn.push({origin: origin, reason: reason});
+  static block(host, reason, partnerOf = null) {
+    const hired = Hiring.contractorByHost(host);
+    if (partnerOf) {
+      Hiring.state.partners.set(host, partnerOf);
+    }
+    Hiring.state.blockedThisTurn.push({
+      host: host,
+      origin: hired === null ? null : hired.contractor.origin,
+      partner_of: hired === null ? partnerOf : null,
+      reason: reason,
+    });
     Hiring.changed();
   }
 
@@ -496,10 +516,11 @@ export class Hiring {
 
   /**
    * Describe the hiring state as plain JSON: each position with its contractor, the
-   * contractor's page and budget, the calls blocked in this visitor turn, and the
-   * candidates.
+   * contractor's page and budget, the partners hired sites called with their budgets,
+   * the calls blocked in this visitor turn, and the candidates.
    *
-   * :return: {positions, blocked_this_turn, candidates}.
+   * :return: {positions, partners, blocked_this_turn, candidates}. partners are
+   *   {host, partner_of, budget}: sites nobody hired that a hired site's network called.
    */
   static snapshot() {
     const positions = [];
@@ -508,7 +529,7 @@ export class Hiring {
       if (contractor !== null) {
         // The network URL is not a page; the folder that holds the manifest is the site.
         contractor.pageUrl = new URL("./", contractor.networkUrl).href;
-        contractor.budget = Hiring.budget(contractor.origin);
+        contractor.budget = Hiring.budget(new URL(contractor.origin).host);
       }
       positions.push({
         key: position.key,
@@ -519,8 +540,15 @@ export class Hiring {
         contractor: contractor,
       });
     }
+    const partners = [];
+    for (const [host, partnerOf] of Hiring.state.partners) {
+      if (Hiring.contractorByHost(host) === null) {
+        partners.push({host: host, partner_of: partnerOf, budget: Hiring.budget(host)});
+      }
+    }
     return {
       positions: positions,
+      partners: partners,
       blocked_this_turn: JSON.parse(JSON.stringify(Hiring.state.blockedThisTurn)),
       candidates: JSON.parse(JSON.stringify(Hiring.state.candidates)),
     };
@@ -1268,7 +1296,8 @@ export class HiringBoard {
       ? `Interviewed ${HiringBoard.time(contractor.interviewedAt)}${result ? "" : " (recorded)"} · interviewing again now…`
       : `Interviewed ${HiringBoard.time(contractor.interviewedAt)}${result ? " (live, this visit)" : " (recorded)"}`;
     parts.push(el("p", when, "org-meta"));
-    const budget = Hiring.budget(contractor.origin);
+    const host = new URL(contractor.origin).host;
+    const budget = Hiring.budget(host);
     const meter = el("div", undefined, "org-budget");
     const pips = el("span", undefined, "budget-pips");
     pips.setAttribute("aria-hidden", "true");
@@ -1280,9 +1309,19 @@ export class HiringBoard {
       el("span", full ? `Budget reached (${budget.used}/${budget.limit})` : `${budget.used}/${budget.limit} calls this visit`, "budget-count"));
     meter.classList.toggle("full", full);
     parts.push(meter);
-    const blocked = Hiring.state.blockedThisTurn.find((item) => item.origin === contractor.origin);
+    const blocked = Hiring.state.blockedThisTurn.find((item) => item.host === host);
     if (blocked) {
       parts.push(el("p", blocked.reason, "org-blocked"));
+    }
+    // The sites this contractor's own network called: each gets its own consent card
+    // and budget, and the page stops it the same way.
+    const partners = [...Hiring.state.partners].filter(([, partnerOf]) => partnerOf === host).map(([other]) => {
+      const used = Hiring.budget(other);
+      const stopped = Hiring.state.blockedThisTurn.some((item) => item.host === other) ? ", blocked this message" : "";
+      return `${other} ${used.used}/${used.limit}${stopped}`;
+    });
+    if (partners.length) {
+      parts.push(el("p", `Its own partners, each with its own budget: ${partners.join(" · ")}`, "org-meta"));
     }
     if (HiringBoard.estimates.has(contractor.origin)) {
       parts.push(el("p", `The consent card estimates ~${HiringBoard.estimates.get(contractor.origin)} tokens a call; real use is higher.`, "org-meta"));

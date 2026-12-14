@@ -160,13 +160,25 @@ export class AssistantMount {
   }
 
   /**
+   * The partner calls running now, by trace span id: the host each remote_call span
+   * reaches. A consent card for a host nobody hired comes from the hired site whose call
+   * is running, so the page can say whose partner it is.
+   */
+  static calls = new Map();
+
+  /**
    * Ask the visitor, with the runtime's consent card, whether to contact a partner site,
-   * within the hired contractor's budget (hiring.js). A contractor at its limit gets no
-   * card: the call is declined at once, recorded for get_hiring_state's
-   * blocked_this_turn, and the page says why above the chat and on the contractor's box,
-   * since the runtime tells the model only that the visitor declined. The visitor's
-   * "Allow" uses one call; "Decline" uses none. Demo Replay's scripted calls use none.
-   * Focus the card while it waits, then put focus back in the chat.
+   * within that host's budget (hiring.js). Every host that gets a card for a call has a
+   * budget: the hired contractors, and the sites their own networks call, which the
+   * status line names as "a partner of" the hired site. A host at its limit gets no card:
+   * the call is declined at once, recorded for get_hiring_state's blocked_this_turn, and
+   * the page says why above the chat and on the hired site's box, since the runtime tells
+   * the model only that the visitor declined. The visitor's "Allow" uses one call;
+   * "Decline" uses none, and so does the card an MCP server shows before it lists its
+   * tools (no request text goes with it). Demo Replay's scripted calls use none. A
+   * contractor fired or replaced while its card was open is not charged: the call is
+   * declined, since it no longer holds the position. Focus the card while it waits, then
+   * put focus back in the chat.
    *
    * :param info: What the card shows, such as the partner's label and host and the request.
    * :return: "allow" or "decline". "always" from the card becomes "allow": the runtime
@@ -174,15 +186,24 @@ export class AssistantMount {
    *   counting.
    */
   static async consent(info) {
-    const hired = info.kind === "network" ? Hiring.contractorByHost(info.peerOrigin) : null;
-    const counted = hired !== null && !(await AssistantMount.replaying());
-    const origin = hired === null ? "" : hired.contractor.origin;
+    const host = info.peerOrigin;
+    const sends = info.kind === "network" || (info.kind === "mcp" && info.phase === "call");
+    const counted = sends && !(await AssistantMount.replaying());
+    const hired = Hiring.contractorByHost(host);
+    let partnerOf = null;
+    if (hired === null) {
+      // The newest running call to a hired site is the one whose network asks.
+      const running = [...AssistantMount.calls.values()].reverse();
+      partnerOf = running.find((other) => other !== host && Hiring.contractorByHost(other) !== null) || null;
+    }
     if (counted) {
-      HiringBoard.noteEstimate(origin, info.est);
-      const budget = Hiring.budget(origin);
+      if (hired !== null) {
+        HiringBoard.noteEstimate(hired.contractor.origin, info.est);
+      }
+      const budget = Hiring.budget(host);
       if (budget.used >= budget.limit) {
         // At the limit charge() counts nothing; it records the block and gives the reason.
-        AssistantMount.showBlocked(hired, Hiring.charge(origin).reason);
+        AssistantMount.showBlocked(host, partnerOf, Hiring.charge(host, partnerOf).reason);
         return "decline";
       }
     }
@@ -197,10 +218,19 @@ export class AssistantMount {
       decision = "allow";
     }
     if (decision === "allow" && counted) {
-      const charged = Hiring.charge(origin);
+      if (hired !== null) {
+        const still = Hiring.contractor(hired.position);
+        if (still === null || still.origin !== hired.contractor.origin) {
+          const reason = `No longer the hired ${Hiring.POSITIONS[hired.position].title}: it was fired or replaced while its card was open, so the call was not sent`;
+          Hiring.block(host, reason);
+          AssistantMount.showBlocked(host, null, reason);
+          return "decline";
+        }
+      }
+      const charged = Hiring.charge(host, partnerOf);
       if (!charged.ok) {
         // Another call used the last one while this card was open.
-        AssistantMount.showBlocked(hired, charged.reason);
+        AssistantMount.showBlocked(host, partnerOf, charged.reason);
         return "decline";
       }
     }
@@ -224,33 +254,53 @@ export class AssistantMount {
   }
 
   /**
-   * Say above the chat that the page stopped a call to a contractor before consent. The
-   * contractor's box on the hiring board says it too. The line clears with the next
-   * visitor message.
+   * Say above the chat that the page stopped a call to a partner host. The hired site's
+   * box on the hiring board says it too. The line clears with the next visitor message.
    *
-   * :param hired: {position, contractor} from Hiring.contractorByHost().
+   * :param host: The host the call was for.
+   * :param partnerOf: For a host nobody hired, the hired site's host that called it, or
+   *   null.
    * :param reason: The block's reason, such as "Budget reached (3/3) — call blocked
    *   before consent".
    */
-  static showBlocked(hired, reason) {
+  static showBlocked(host, partnerOf, reason) {
     const line = document.querySelector("#hiring-status");
-    if (line) {
-      line.textContent = `${reason}: ${hired.contractor.name} (${new URL(hired.contractor.origin).host}), the hired ${Hiring.POSITIONS[hired.position].title}. Nothing was sent.`;
-      line.hidden = false;
+    if (!line) {
+      return;
     }
+    const hired = Hiring.contractorByHost(host);
+    const owner = partnerOf === null ? null : Hiring.contractorByHost(partnerOf);
+    let who = host;
+    if (hired !== null) {
+      who = `${host}, the hired ${Hiring.POSITIONS[hired.position].title}`;
+    } else if (owner !== null) {
+      who = `${host} (a partner of ${partnerOf}, the hired ${Hiring.POSITIONS[owner.position].title})`;
+    } else if (partnerOf !== null) {
+      who = `${host} (a partner of ${partnerOf})`;
+    }
+    line.textContent = `${reason}: ${who}. Nothing was sent.`;
+    line.hidden = false;
   }
 
   /**
-   * Start each visitor message afresh: the calls blocked in the last one no longer
-   * apply, so get_hiring_state's blocked_this_turn and the line above the chat clear.
+   * Follow the runtime's trace: keep the partner calls running now (calls), and start
+   * each visitor message afresh: the calls blocked in the last one no longer apply, so
+   * get_hiring_state's blocked_this_turn and the line above the chat clear.
    *
-   * :param event: The runtime trace's "event"; a "run" span starts each message.
+   * :param event: The runtime trace's "event"; a "run" span starts each message, and a
+   *   "remote_call" span runs a partner's network.
    */
   static onTrace(event) {
     const span = event.detail || {};
+    if (span.kind === "remote_call" && span.phase === "start") {
+      AssistantMount.calls.set(span.id, span.peerOrigin);
+    } else if (span.kind === "remote_call" && span.phase === "end") {
+      AssistantMount.calls.delete(span.id);
+    }
     if (span.kind !== "run" || span.phase !== "start") {
       return;
     }
+    AssistantMount.calls.clear();
     Hiring.startTurn();
     const line = document.querySelector("#hiring-status");
     if (line) {
