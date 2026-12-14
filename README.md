@@ -14,7 +14,7 @@ node /path/to/agentify-website/scripts/serve_site.mjs . --port 8080
 - `agent-manifest.json` + `opc_fleet_console.network.json` + `links.json`（源文件 `opc_fleet_console.hocon`，用官方 build_network.mjs 构建）
 - runtime/ 为官方指定的 nsdeploy 浏览器运行时改版（ES modules，复制不改）
 - 4 个网站动作：`get_fleet_state`（读）/ `queue_task`（写）/ `set_task_status`（写，带版本检查）/ `submit_demo_job`（不可逆，浏览器先确认）
-- LLM：访客 BYOK（Otari 托管路由），无后端、无站点 key
+- LLM：默认由站点付费（`publisher_funded`）：代理 `fleet-llm.whyiyhw.com`（`proxy/worker.js`）转发到 DeepSeek `deepseek-flash`，有全局每日上限；访客自带 key 时走 BYOK（Otari 托管路由）
 - 无跨站伙伴（peer_policy: closed），prompts 全公开（规范要求网络文件可公开读）
 
 ## 结构

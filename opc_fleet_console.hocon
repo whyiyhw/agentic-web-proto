@@ -23,9 +23,11 @@
 
     # The model to use when the visitor picks none in the settings. Keep it: without a
     # model, the runtime sends its placeholder "mock-1" to the visitor's provider.
-    # It is a model on hosted Otari, the default router in agent-manifest.json.
+    # It is DeepSeek's deepseek-flash, served by the site-paid proxy that is the default
+    # router in agent-manifest.json (llm_router.publisher_funded). The proxy accepts only
+    # this model. A visitor who adds an Otari key gets Otari's own model filled in.
     "llm_config": {
-        "model_name": "alibaba/qwen3.8-flash"
+        "model_name": "deepseek-flash"
     },
 
     # Maximum model/tool round trips per agent invocation. The closed loop — start,
