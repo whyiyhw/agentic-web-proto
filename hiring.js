@@ -1,26 +1,35 @@
 // hiring.js: who holds each hired position, what each contractor has used of its budget,
-// and the candidates waiting for an interview. Page code, site-actions.js and site.js
-// share this one state; the assistant reads it with website_get_hiring_state.
+// the candidates waiting for an interview, and the hiring board that shows all of it.
+// Page code, site-actions.js and site.js share this one state; the assistant reads it with
+// website_get_hiring_state.
 //
-// This file holds only the data model and its read/write API. It imports nothing, so
-// script.js can import it in the action bridge's frame too. The hiring board (its UI, the
-// interviews and the link bindings) builds on it:
+// It has no static imports, so script.js can import it in the action bridge's frame too.
+// Two classes:
+//
+// Hiring, the data model and its read/write API:
 //
 //   Hiring.POSITIONS                 The hired positions, by key: the network's link slot,
 //                                    the contract and whether a verdict can sign off.
 //   Hiring.contractor(position)      A copy of the current contractor, or null.
+//   Hiring.contractorByHost(host)    {position, contractor} for the contractor on a host
+//                                    (the runtime's consent cards and trace name hosts).
 //   Hiring.hire(position, record)    Put a contractor in a position. record is
 //                                    {name, networkUrl, origin, bridgeUrl, tier,
 //                                    policyVersion, interviewedAt}, where tier comes from
 //                                    an interview (contractor-probe.js). Refuses an
 //                                    unreachable tier or a record whose URLs disagree.
+//   Hiring.regrade(position, record) Update the current contractor from a new interview of
+//                                    the same network, whatever its tier.
 //   Hiring.fire(position)            Leave a position empty.
 //   Hiring.budget(origin)            {used, limit} for one contractor origin.
 //   Hiring.charge(origin)            Count one engagement once the visitor allowed it;
 //                                    refuses at the limit and records the block.
 //   Hiring.block(origin, reason)     Record a call the page stopped in this visitor turn.
 //   Hiring.startTurn()               Clear blocked_this_turn; call it on each visitor message.
-//   Hiring.addCandidates(urls, from) Keep the valid network URLs as candidates.
+//   Hiring.addCandidates(urls, from, position)
+//                                    Keep the valid network URLs as candidates.
+//   Hiring.recordInterview(url, position, tier, at)
+//                                    Note a candidate's latest interview.
 //   Hiring.networkUrlProblem(url)    "" for a network URL another site can call, else why not.
 //   Hiring.snapshot()                Plain JSON of all of it, for the assistant and the page.
 //   Hiring.reset()                   Back to the default hires, for tests.
@@ -28,9 +37,23 @@
 // Every change dispatches "opc:hiring" on document with the snapshot as detail, so the
 // page can re-render and the link slot binding can follow the current contractor.
 //
-// What this file does not do: it never binds a link slot, never contacts a site and never
-// calls a model. Load contractor-probe.js with import() where an interview runs, so this
-// module stays light.
+// HiringBoard, the page's hiring board, which is also the boundary diagram: this site's
+// box with its own agents and the tools they hold, and one dashed origin box per hired
+// position with its contractor, tier, last interview, budget and sign-off, plus the
+// candidates. It runs the interviews (contractor-probe.js, loaded with import()), binds
+// the link slots to the current contractors as the runtime reads them (P-1), and lights
+// boxes and lines from the runtime's trace while agents work:
+//
+//   HiringBoard.start()              Render the board and re-interview the default hires.
+//   HiringBoard.attach(engine)       Bind the link slots and follow the trace, once the
+//                                    runtime has booted (site.js).
+//   HiringBoard.interview(position, networkUrl)
+//                                    Interview a candidate; resolves with {report, record}.
+//   HiringBoard.ready                A promise that settles when the load-time interviews
+//                                    have, for tests.
+//
+// Demo Replay must not use up budgets: site.js asks replay.js's DemoReplay (enabled or
+// busy) before it charges, so Replay needs no wiring here.
 
 /**
  * Keeps the hired positions, the per-contractor budget and the candidate list in page
@@ -109,13 +132,23 @@ export class Hiring {
   };
 
   /**
-   * The candidates listed when the page opens, with the tier each got in the same live
-   * interview. QuorumBus shares real tools, but not review_release_card.
+   * The candidates listed when the page opens, each with the record of the same live
+   * interview on 2026-12-14, so a listed candidate can be hired before the board
+   * interviews it again. QuorumBus shares real tools, but not review_release_card.
    */
   static DEFAULT_CANDIDATES = [
-    {networkUrl: "https://review.whyiyhw.com/review_desk", position: "reviewer", tier: "qualified"},
-    {networkUrl: "https://marsone507-jpg.github.io/quorumbus/quorum_bus", position: "reviewer", tier: "advisory"},
-    {networkUrl: "https://akshit9162.github.io/rayo/rayo", position: "recruiter", tier: "qualified"},
+    {...Hiring.DEFAULT_HIRES.reviewer, position: "reviewer"},
+    {
+      name: "QuorumBus",
+      networkUrl: "https://marsone507-jpg.github.io/quorumbus/quorum_bus",
+      origin: "https://marsone507-jpg.github.io",
+      bridgeUrl: "https://marsone507-jpg.github.io/quorumbus/bridge/action-bridge.html",
+      tier: "advisory",
+      policyVersion: null,
+      interviewedAt: "2026-12-14T18:26:23.982Z",
+      position: "reviewer",
+    },
+    {...Hiring.DEFAULT_HIRES.recruiter, position: "recruiter"},
   ];
 
   /**
@@ -132,13 +165,14 @@ export class Hiring {
   static initialState() {
     const candidates = [];
     for (const entry of Hiring.DEFAULT_CANDIDATES) {
-      const url = new URL(entry.networkUrl);
       candidates.push({
         networkUrl: entry.networkUrl,
-        origin: url.origin,
-        name: url.pathname.split("/").pop(),
+        origin: entry.origin,
+        name: entry.name,
         position: entry.position,
         tier: entry.tier,
+        interviewedFor: entry.position,
+        interviewedAt: entry.interviewedAt,
         source: "default",
         addedAt: null,
       });
@@ -171,6 +205,23 @@ export class Hiring {
   }
 
   /**
+   * Find the contractor on a host. The runtime names a partner by host (host:port) on
+   * its consent cards and in its trace, while budgets count by origin.
+   *
+   * :param host: The host, such as review.whyiyhw.com or localhost:8150.
+   * :return: {position, contractor} for the first position held from that host, or null.
+   */
+  static contractorByHost(host) {
+    for (const key of Object.keys(Hiring.POSITIONS)) {
+      const contractor = Hiring.contractor(key);
+      if (contractor !== null && new URL(contractor.origin).host === host) {
+        return {position: key, contractor: contractor};
+      }
+    }
+    return null;
+  }
+
+  /**
    * Put a contractor in a position, after checking the record. The hiring board calls
    * this after an interview; it must not hire a site nobody interviewed.
    *
@@ -183,48 +234,96 @@ export class Hiring {
    *   {ok: false, reason}.
    */
   static hire(position, record) {
-    if (!Object.hasOwn(Hiring.POSITIONS, position)) {
-      return {ok: false, reason: `There is no position "${position}". Use reviewer or recruiter.`};
-    }
-    const problem = Hiring.networkUrlProblem(record && record.networkUrl);
+    const problem = Hiring.recordProblem(position, record);
     if (problem) {
       return {ok: false, reason: problem};
-    }
-    const origin = new URL(record.networkUrl).origin;
-    if (record.origin !== origin) {
-      return {ok: false, reason: `The record's origin ${record.origin} is not the network's origin ${origin}.`};
-    }
-    const bridgeUrl = record.bridgeUrl || null;
-    if (bridgeUrl !== null && new URL(bridgeUrl).origin !== origin) {
-      return {ok: false, reason: "The bridge must be on the contractor's own origin."};
-    }
-    if (!Hiring.TIERS.includes(record.tier)) {
-      return {ok: false, reason: "Interview the site first: its tier is unknown."};
     }
     if (record.tier === "unreachable") {
       return {ok: false, reason: "An unreachable site cannot be hired."};
     }
-    const signs = Hiring.POSITIONS[position].signs;
-    if (signs && record.tier === "qualified" && !record.policyVersion) {
-      return {ok: false, reason: "A qualified Reviewer needs the rules version from its interview."};
-    }
-    Hiring.state.contractors[position] = {
-      name: String(record.name || new URL(record.networkUrl).pathname.split("/").pop()),
-      networkUrl: record.networkUrl,
-      origin: origin,
-      bridgeUrl: bridgeUrl,
-      tier: record.tier,
-      policyVersion: record.policyVersion || null,
-      interviewedAt: record.interviewedAt || null,
-    };
+    Hiring.state.contractors[position] = Hiring.contractorRecord(record);
     Hiring.changed();
     let note = "";
     if (record.tier === "advisory") {
-      note = signs
+      note = Hiring.POSITIONS[position].signs
         ? "Advisory only: no sign-off. The dispatch stays locked until a qualified Reviewer passes each card."
         : "Advisory only: its answers are suggestions.";
     }
     return {ok: true, contractor: Hiring.contractor(position), note: note};
+  }
+
+  /**
+   * Update the current contractor from a new interview of the same network: its tier,
+   * bridge, rules version and interview time. Unlike hire(), an unreachable tier is kept,
+   * so the board and the dispatch gate tell the truth about a contractor that went down;
+   * the link stays bound until the visitor fires or replaces it.
+   *
+   * :param position: A key of POSITIONS.
+   * :param record: The interview's record, as for hire(), for the same networkUrl.
+   * :return: {ok: true, contractor}, or {ok: false, reason} when the position is held by
+   *   another network or the record is wrong.
+   */
+  static regrade(position, record) {
+    const problem = Hiring.recordProblem(position, record);
+    if (problem) {
+      return {ok: false, reason: problem};
+    }
+    const current = Hiring.state.contractors[position];
+    if (!current || current.networkUrl !== record.networkUrl) {
+      return {ok: false, reason: `${record.networkUrl} does not hold the ${Hiring.POSITIONS[position].title} position.`};
+    }
+    Hiring.state.contractors[position] = Hiring.contractorRecord({...record, name: record.name || current.name});
+    Hiring.changed();
+    return {ok: true, contractor: Hiring.contractor(position)};
+  }
+
+  /**
+   * Say what is wrong with a contractor record for a position, for hire() and regrade().
+   *
+   * :param position: A key of POSITIONS.
+   * :param record: The record to check.
+   * :return: "" when it may hold the position, otherwise the reason.
+   */
+  static recordProblem(position, record) {
+    if (!Object.hasOwn(Hiring.POSITIONS, position)) {
+      return `There is no position "${position}". Use reviewer or recruiter.`;
+    }
+    const problem = Hiring.networkUrlProblem(record && record.networkUrl);
+    if (problem) {
+      return problem;
+    }
+    const origin = new URL(record.networkUrl).origin;
+    if (record.origin !== origin) {
+      return `The record's origin ${record.origin} is not the network's origin ${origin}.`;
+    }
+    if (record.bridgeUrl && new URL(record.bridgeUrl).origin !== origin) {
+      return "The bridge must be on the contractor's own origin.";
+    }
+    if (!Hiring.TIERS.includes(record.tier)) {
+      return "Interview the site first: its tier is unknown.";
+    }
+    if (Hiring.POSITIONS[position].signs && record.tier === "qualified" && !record.policyVersion) {
+      return "A qualified Reviewer needs the rules version from its interview.";
+    }
+    return "";
+  }
+
+  /**
+   * Copy the fields a contractor keeps from a checked record.
+   *
+   * :param record: A record recordProblem() accepted.
+   * :return: The contractor as the state keeps it.
+   */
+  static contractorRecord(record) {
+    return {
+      name: String(record.name || new URL(record.networkUrl).pathname.split("/").pop()),
+      networkUrl: record.networkUrl,
+      origin: record.origin,
+      bridgeUrl: record.bridgeUrl || null,
+      tier: record.tier,
+      policyVersion: record.policyVersion || null,
+      interviewedAt: record.interviewedAt || null,
+    };
   }
 
   /**
@@ -328,11 +427,12 @@ export class Hiring {
    * else: other text, this site itself, and URLs already listed.
    *
    * :param urls: The texts to check, such as the network URLs in a Recruiter's answer.
-   * :param source: Where they came from, such as "recruiter".
+   * :param source: Where they came from: "recruiter", or "pasted" from the board.
+   * :param position: The position they are listed for, or null for any position.
    * :return: {added, dropped}: the candidates added, and {url, reason} for each text
    *   dropped.
    */
-  static addCandidates(urls, source) {
+  static addCandidates(urls, source, position = null) {
     const added = [];
     const dropped = [];
     const own = typeof location === "undefined" ? "" : location.origin;
@@ -354,8 +454,10 @@ export class Hiring {
           networkUrl: url.href,
           origin: url.origin,
           name: url.pathname.split("/").pop(),
-          position: null,
+          position: position,
           tier: null,
+          interviewedFor: null,
+          interviewedAt: null,
           source: source,
           addedAt: new Date().toISOString(),
         };
@@ -367,6 +469,24 @@ export class Hiring {
       Hiring.changed();
     }
     return {added: added, dropped: dropped};
+  }
+
+  /**
+   * Note a candidate's latest interview, so the board and the assistant see its tier.
+   *
+   * :param networkUrl: The candidate's network URL.
+   * :param position: The position it was interviewed for.
+   * :param tier: The tier the interview gave.
+   * :param interviewedAt: When, as an ISO date-time string.
+   */
+  static recordInterview(networkUrl, position, tier, interviewedAt) {
+    const candidate = Hiring.state.candidates.find((item) => item.networkUrl === networkUrl);
+    if (candidate) {
+      candidate.tier = tier;
+      candidate.interviewedFor = position;
+      candidate.interviewedAt = interviewedAt;
+      Hiring.changed();
+    }
   }
 
   /**
@@ -408,5 +528,902 @@ export class Hiring {
     if (typeof document !== "undefined") {
       document.dispatchEvent(new CustomEvent("opc:hiring", {detail: Hiring.snapshot()}));
     }
+  }
+}
+
+/**
+ * The hiring board: an org chart that is also the boundary diagram. This site's box holds
+ * its own agents with the tools they hold; each hired position is a box with a dashed
+ * origin boundary, its contractor, tier, last interview, budget and who can sign off,
+ * plus its candidates. Read-only as a diagram: nothing is dragged or edited.
+ *
+ * The board keeps the link slots bound to whoever Hiring says holds each position, in
+ * both places the runtime reads (P-1): the network's in-memory link and this origin's
+ * localStorage. Firing also takes the origin out of engine.runtimeAllowedPeers, which the
+ * runtime never clears itself.
+ */
+export class HiringBoard {
+  /**
+   * The booted runtime engine, or null until attach() (or when the assistant failed).
+   */
+  static engine = null;
+
+  /**
+   * App from script.js, for its element helpers and the dispatch gate. Set in start().
+   */
+  static App = null;
+
+  /**
+   * This site's own agents from the published network file: name -> tool names.
+   */
+  static agentTools = new Map();
+
+  /**
+   * The interviews run in this visit, by "position::networkUrl": {report, record}, where
+   * record is ready for Hiring.hire().
+   */
+  static results = new Map();
+
+  /**
+   * The interviews running now, by the same key: a promise of {report, record}.
+   */
+  static pending = new Map();
+
+  /**
+   * The origin each link slot is bound to now, by slot, so a swap or a fire knows which
+   * origin to take out of runtimeAllowedPeers.
+   */
+  static bound = {};
+
+  /**
+   * The consent card's token estimate for the last call to each contractor origin.
+   */
+  static estimates = new Map();
+
+  /**
+   * The last verdict this page fetched from each Reviewer origin ("pass" or "send_back"),
+   * from the "opc:review" event script.js sends after a direct verify. The line to the
+   * Reviewer's box takes its color; trace previews are never parsed for it.
+   */
+  static verdicts = new Map();
+
+  /**
+   * The Reviewer to restore with "Swap back", kept when the one-click swap to QuorumBus
+   * replaced it.
+   */
+  static swappedFrom = null;
+
+  /**
+   * The elements each running trace span lit, by span id.
+   */
+  static lit = new Map();
+
+  /**
+   * A promise that settles once the load-time interviews of the default hires have.
+   */
+  static ready = Promise.resolve();
+
+  /**
+   * The advisory Reviewer the one-click swap hires, to show the dispatch gate locking.
+   */
+  static QUORUMBUS = "https://marsone507-jpg.github.io/quorumbus/quorum_bus";
+
+  /**
+   * What matters about each of this site's agents, shown as a tag on its node.
+   */
+  static AGENT_TAGS = {
+    opc_fleet_assistant: "Triggers the dispatch, after you confirm",
+    release_builder: "Writes the card",
+  };
+
+  /**
+   * The tools that decide the release: who writes the card, who fetches the verdict,
+   * who gives it and who dispatches. They stand out among the tools a box holds.
+   */
+  static KEY_TOOLS = [
+    "website_save_release_card",
+    "website_verify_release_card",
+    "website_submit_demo_job",
+    "review_release_card",
+    "search_agentic_web",
+  ];
+
+  /**
+   * The words on each tier's badge.
+   */
+  static TIER_LABELS = {qualified: "Qualified", advisory: "Advisory", unreachable: "Unreachable"};
+
+  /**
+   * Render the board in #hiring-board and start the load-time interviews of the default
+   * hires: the Review Desk with its work samples (pure code, and its answer refreshes the
+   * rules version), Rayo with its catalog only. Until they answer, the records in
+   * Hiring.DEFAULT_HIRES stand.
+   */
+  static async start() {
+    const root = document.querySelector("#hiring-board");
+    if (!root) {
+      return;
+    }
+    const { App } = await import("./script.js");
+    HiringBoard.App = App;
+    HiringBoard.root = root;
+    HiringBoard.build(root);
+    document.addEventListener("opc:hiring", HiringBoard.onHiring);
+    document.addEventListener("opc:queue", HiringBoard.renderGate);
+    document.addEventListener("opc:review", HiringBoard.onReview);
+    HiringBoard.renderPositions();
+    HiringBoard.loadAgentTools();
+    const interviews = [];
+    for (const position of Object.keys(Hiring.POSITIONS)) {
+      const contractor = Hiring.contractor(position);
+      if (contractor !== null) {
+        interviews.push(HiringBoard.interview(position, contractor.networkUrl));
+      }
+    }
+    HiringBoard.ready = Promise.allSettled(interviews);
+  }
+
+  /**
+   * Take the booted runtime: bind the link slots to the current contractors and follow
+   * the trace to light the boxes. site.js calls this right after boot.
+   *
+   * :param engine: The runtime's engine.
+   */
+  static attach(engine) {
+    HiringBoard.engine = engine;
+    HiringBoard.bindSlots();
+    engine.trace.addEventListener("event", HiringBoard.onTrace);
+  }
+
+  /**
+   * Make each link slot follow Hiring, in both places the runtime reads: the network's
+   * in-memory link, which wins, and this origin's localStorage, which a reload reads. A
+   * vacant position's link is deleted from both. An origin no slot is bound to any more
+   * leaves runtimeAllowedPeers, so the runtime cannot call it again unasked.
+   */
+  static bindSlots() {
+    const engine = HiringBoard.engine;
+    if (!engine || !engine.top) {
+      return;
+    }
+    const network = engine.top.network;
+    const before = {...HiringBoard.bound};
+    for (const position of Object.values(Hiring.POSITIONS)) {
+      const ref = position.slot;
+      const key = `nsdeploy-link-v1::${engine.top.base}::${network.name}::${ref}`;
+      const contractor = Hiring.contractor(position.key);
+      try {
+        if (contractor !== null) {
+          network.setLink(ref, contractor.networkUrl);
+          localStorage.setItem(key, contractor.networkUrl);
+        } else {
+          delete network.links[ref];
+          localStorage.removeItem(key);
+        }
+      } catch (error) {
+        // Storage can be off in a private window; the in-memory link still holds.
+        console.warn("Could not store the link binding", error);
+      }
+      if (contractor !== null) {
+        HiringBoard.bound[ref] = contractor.origin;
+      } else {
+        delete HiringBoard.bound[ref];
+      }
+    }
+    const still = Object.values(HiringBoard.bound);
+    for (const origin of Object.values(before)) {
+      if (!still.includes(origin)) {
+        engine.runtimeAllowedPeers.delete(origin);
+      }
+    }
+  }
+
+  /**
+   * Interview a candidate for a position with contractor-probe.js, keep the result, and
+   * regrade the current contractor when it is the one interviewed. A Reviewer runs its
+   * work samples, which are pure code and give its rules version; a Recruiter is graded
+   * on its catalog only, so no search runs on the partner's site.
+   *
+   * :param position: A key of Hiring.POSITIONS.
+   * :param networkUrl: The candidate's network URL.
+   * :return: A promise of {report, record}: the probe's report, and the record
+   *   Hiring.hire() takes.
+   */
+  static interview(position, networkUrl) {
+    const key = `${position}::${networkUrl}`;
+    if (HiringBoard.pending.has(key)) {
+      return HiringBoard.pending.get(key);
+    }
+    const running = HiringBoard.runInterview(position, networkUrl).finally(() => {
+      HiringBoard.pending.delete(key);
+      HiringBoard.renderPositions();
+    });
+    HiringBoard.pending.set(key, running);
+    HiringBoard.renderPositions();
+    return running;
+  }
+
+  /**
+   * Run one interview for interview().
+   *
+   * :param position: A key of Hiring.POSITIONS.
+   * :param networkUrl: The candidate's network URL.
+   * :return: A promise of {report, record}.
+   */
+  static async runInterview(position, networkUrl) {
+    // What the probe's bridge client saw: the bridge page, the partner's brand and the
+    // rules version its work samples answered with. The report itself has none of them.
+    const seen = {bridgeUrl: null, brand: null, policyVersion: null};
+    let report = null;
+    try {
+      const { ContractorProbe } = await import("./contractor-probe.js");
+      const { ActionBridgeClient } = await import("./runtime/action-transport.js");
+      report = await ContractorProbe.probe(networkUrl, {
+        position: position,
+        workSamples: Hiring.POSITIONS[position].signs,
+        bridgeClient: HiringBoard.recordingClient(ActionBridgeClient, seen),
+      });
+    } catch (error) {
+      report = {
+        url: networkUrl, origin: null, network: null, tier: "unreachable", position: position,
+        checks: [], diagnostics: [], officialCheckerWouldSay: null, sharedActions: null,
+        summary: `The interview could not run: ${error.message}`, totalMs: 0,
+      };
+    }
+    const candidate = Hiring.state.candidates.find((item) => item.networkUrl === networkUrl);
+    const record = {
+      name: seen.brand || (candidate && candidate.name) || report.network || networkUrl,
+      networkUrl: networkUrl,
+      origin: report.origin,
+      bridgeUrl: seen.bridgeUrl,
+      tier: report.tier,
+      policyVersion: report.tier === "qualified" && Hiring.POSITIONS[position].signs ? seen.policyVersion : null,
+      interviewedAt: new Date().toISOString(),
+    };
+    const result = {report: report, record: record};
+    HiringBoard.results.set(`${position}::${networkUrl}`, result);
+    Hiring.recordInterview(networkUrl, position, report.tier, record.interviewedAt);
+    const current = Hiring.contractor(position);
+    if (current !== null && current.networkUrl === networkUrl) {
+      Hiring.regrade(position, record);
+    }
+    return result;
+  }
+
+  /**
+   * Make a stand-in for the runtime's ActionBridgeClient that the probe constructs as
+   * usual, and that notes what the probe does not report: the bridge page, the brand and
+   * the policy_version in the work samples' answers.
+   *
+   * :param ActionBridgeClient: The runtime's client class.
+   * :param seen: The object to note into.
+   * :return: A constructor for the probe's bridgeClient option.
+   */
+  static recordingClient(ActionBridgeClient, seen) {
+    return function RecordingBridgeClient(url, brand) {
+      seen.bridgeUrl = url;
+      seen.brand = brand;
+      const client = new ActionBridgeClient(url, brand);
+      const request = client.request.bind(client);
+      client.request = async (kind, payload) => {
+        const value = await request(kind, payload);
+        if (kind === "execute" && value && typeof value.policy_version === "string") {
+          seen.policyVersion = value.policy_version;
+        }
+        return value;
+      };
+      return client;
+    };
+  }
+
+  /**
+   * Find the record to hire a candidate with: its latest interview in this visit, or the
+   * record of the interview listed with it.
+   *
+   * :param position: A key of Hiring.POSITIONS.
+   * :param networkUrl: The candidate's network URL.
+   * :return: {record, live}, or null when nobody interviewed it for this position.
+   */
+  static hireRecord(position, networkUrl) {
+    const result = HiringBoard.results.get(`${position}::${networkUrl}`);
+    if (result) {
+      return {record: result.record, live: true};
+    }
+    const listed = Hiring.DEFAULT_CANDIDATES.find((item) => item.networkUrl === networkUrl && item.position === position);
+    if (listed) {
+      const record = {...listed};
+      delete record.position;
+      return {record: record, live: false};
+    }
+    return null;
+  }
+
+  /**
+   * Say why a candidate cannot be hired into a position now.
+   *
+   * :param position: A key of Hiring.POSITIONS.
+   * :param networkUrl: The candidate's network URL.
+   * :return: "" when it can be, otherwise the reason.
+   */
+  static hireProblem(position, networkUrl) {
+    if (HiringBoard.pending.has(`${position}::${networkUrl}`)) {
+      return "Interviewing now.";
+    }
+    const found = HiringBoard.hireRecord(position, networkUrl);
+    if (found === null) {
+      return `Interview it for ${Hiring.POSITIONS[position].title} first.`;
+    }
+    if (found.record.tier === "unreachable") {
+      return "Unreachable: it cannot be hired.";
+    }
+    return "";
+  }
+
+  /**
+   * Hire a candidate that passed the hiring rules, from a board button.
+   *
+   * :param position: A key of Hiring.POSITIONS.
+   * :param networkUrl: The candidate's network URL.
+   */
+  static hireFromBoard(position, networkUrl) {
+    const problem = HiringBoard.hireProblem(position, networkUrl);
+    const found = HiringBoard.hireRecord(position, networkUrl);
+    const result = problem ? {ok: false, reason: problem} : Hiring.hire(position, found.record);
+    HiringBoard.say(position, result.ok
+      ? `Hired ${result.contractor.name} (${new URL(result.contractor.origin).host}) as ${Hiring.POSITIONS[position].title}. ${result.note}`
+      : result.reason);
+  }
+
+  /**
+   * Fire the current contractor from a board button. The link is unbound, so the
+   * assistant can no longer call it.
+   *
+   * :param position: A key of Hiring.POSITIONS.
+   */
+  static fireFromBoard(position) {
+    const result = Hiring.fire(position);
+    HiringBoard.say(position, result.fired
+      ? `Fired ${result.fired.name}. Its link is unbound: it gets no more calls until someone is hired.`
+      : "Nobody held this position.");
+  }
+
+  /**
+   * The Reviewer box's one-click switch: hire QuorumBus, an advisory Reviewer, so the
+   * dispatch gate locks; or, when it holds the position, swap back to the Reviewer it
+   * replaced (the Review Desk by default).
+   */
+  static swapQuorumBus() {
+    const current = Hiring.contractor("reviewer");
+    if (current !== null && current.networkUrl === HiringBoard.QUORUMBUS) {
+      const back = HiringBoard.swappedFrom
+        || (HiringBoard.hireRecord("reviewer", Hiring.DEFAULT_HIRES.reviewer.networkUrl) || {}).record
+        || Hiring.DEFAULT_HIRES.reviewer;
+      const result = Hiring.hire("reviewer", back);
+      HiringBoard.swappedFrom = null;
+      HiringBoard.say("reviewer", result.ok ? `Swapped back to ${result.contractor.name}.` : result.reason);
+      return;
+    }
+    HiringBoard.swappedFrom = current;
+    const result = Hiring.hire("reviewer", HiringBoard.hireRecord("reviewer", HiringBoard.QUORUMBUS).record);
+    HiringBoard.say("reviewer", result.ok ? `Swapped to QuorumBus. ${result.note}` : result.reason);
+  }
+
+  /**
+   * Add a pasted network URL to a position's candidates and interview it.
+   *
+   * :param position: A key of Hiring.POSITIONS.
+   * :param event: The paste form's submit event.
+   */
+  static onPaste(position, event) {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const field = form.querySelector("input");
+    const message = form.querySelector(".org-paste-msg");
+    const text = field.value.trim();
+    const listed = Hiring.state.candidates.find((item) => item.networkUrl === text);
+    if (!listed) {
+      const added = Hiring.addCandidates([text], "pasted", position);
+      if (!added.added.length) {
+        message.textContent = added.dropped[0].reason;
+        return;
+      }
+    }
+    message.textContent = `Interviewing ${text}…`;
+    field.value = "";
+    HiringBoard.interview(position, text).then((result) => {
+      message.textContent = `${text}: ${HiringBoard.TIER_LABELS[result.report.tier]}.`;
+    });
+  }
+
+  /**
+   * Show a short message in a position's box, such as the result of a hire.
+   *
+   * :param position: A key of Hiring.POSITIONS.
+   * :param text: The message.
+   */
+  static say(position, text) {
+    const note = HiringBoard.root.querySelector(`[data-box="${position}"] .org-note`);
+    if (note) {
+      note.textContent = text;
+    }
+  }
+
+  /**
+   * Keep the consent card's token estimate for a contractor, for its box (site.js).
+   *
+   * :param origin: The contractor's origin.
+   * :param est: The card's estimate, {totalTokens}, or undefined.
+   */
+  static noteEstimate(origin, est) {
+    if (est && est.totalTokens) {
+      HiringBoard.estimates.set(origin, est.totalTokens);
+    }
+  }
+
+  /**
+   * Follow a change of the hiring state: rebind the slots and redraw the boxes.
+   */
+  static onHiring() {
+    HiringBoard.bindSlots();
+    HiringBoard.renderPositions();
+  }
+
+  /**
+   * Keep the verdict this page fetched from a Reviewer, to color the line to its box.
+   *
+   * :param event: The "opc:review" event, with {taskId, verdict, reviewerOrigin}.
+   */
+  static onReview(event) {
+    HiringBoard.verdicts.set(event.detail.reviewerOrigin, event.detail.verdict);
+    HiringBoard.renderPositions();
+  }
+
+  /**
+   * Light what a trace span is about while it runs: this site's agent nodes and tool
+   * chips; a hired box and the line to it for a call to its origin (remote_call, and the
+   * partner's own agent and tool spans); the line for the link slot tool.
+   *
+   * :param event: The trace bus's "event", with the flat span in detail.
+   */
+  static onTrace(event) {
+    const span = event.detail || {};
+    if (span.phase === "start") {
+      const targets = HiringBoard.traceTargets(span);
+      if (targets.length) {
+        HiringBoard.lit.set(span.id, targets);
+        for (const element of targets) {
+          element.classList.add("is-live");
+        }
+      }
+    } else if (span.phase === "end" && HiringBoard.lit.has(span.id)) {
+      const targets = HiringBoard.lit.get(span.id);
+      HiringBoard.lit.delete(span.id);
+      const still = new Set([...HiringBoard.lit.values()].flat());
+      for (const element of targets) {
+        if (!still.has(element)) {
+          element.classList.remove("is-live");
+        }
+      }
+    }
+  }
+
+  /**
+   * Find the board's elements a trace span is about.
+   *
+   * :param span: The span's fields: kind, origin (host), agent, tool, peerOrigin.
+   * :return: The elements, possibly none.
+   */
+  static traceTargets(span) {
+    const root = HiringBoard.root;
+    if (!root) {
+      return [];
+    }
+    const targets = [];
+    const own = span.origin === location.host;
+    const hired = Hiring.contractorByHost(span.kind === "remote_call" ? span.peerOrigin : span.origin);
+    if (span.kind === "remote_call" && hired !== null) {
+      targets.push(root.querySelector(`[data-box="${hired.position}"]`), root.querySelector(`[data-wire="${hired.position}"]`));
+    } else if (span.kind === "agent" && own) {
+      targets.push(root.querySelector(`[data-node="${CSS.escape(String(span.agent))}"]`));
+    } else if (span.kind === "tool" && own) {
+      targets.push(...root.querySelectorAll(`[data-home] [data-tool="${CSS.escape(String(span.tool))}"]`));
+      if (Object.hasOwn(Hiring.POSITIONS, span.tool)) {
+        targets.push(root.querySelector(`[data-wire="${span.tool}"]`));
+      }
+    } else if ((span.kind === "agent" || span.kind === "tool") && hired !== null) {
+      const box = root.querySelector(`[data-box="${hired.position}"]`);
+      targets.push(box);
+      if (span.kind === "tool" && box) {
+        targets.push(...box.querySelectorAll(`[data-tool="${CSS.escape(String(span.tool).replace(/^website_/, ""))}"]`));
+      }
+    }
+    return targets.filter(Boolean);
+  }
+
+  /**
+   * Read this site's agents and their tools from the published network file, the same
+   * file the runtime runs, and draw them in this site's box.
+   */
+  static async loadAgentTools() {
+    try {
+      const manifest = await (await fetch(new URL("agent-manifest.json", import.meta.url))).json();
+      const entry = manifest.networks[0];
+      const network = await (await fetch(new URL(entry.hocon, new URL("agent-manifest.json", import.meta.url)))).json();
+      for (const spec of network.tools) {
+        if (typeof spec.instructions === "string") {
+          HiringBoard.agentTools.set(spec.name, spec.tools || []);
+        }
+      }
+    } catch (error) {
+      console.warn("Could not read the network file for the hiring board", error);
+    }
+    HiringBoard.renderHome();
+  }
+
+  /**
+   * Build the board's frame once: this site's box and an empty box per position, with
+   * the line to it, a message line, the candidate list and the paste form. The parts
+   * that change are filled by renderHome() and renderPositions(), so a re-render never
+   * takes the visitor's text or focus out of the paste field.
+   *
+   * :param root: The board's container.
+   */
+  static build(root) {
+    const el = HiringBoard.App.element;
+    const home = el("section", undefined, "org-home");
+    home.dataset.home = "";
+    home.setAttribute("aria-label", `This site, ${location.host}`);
+    const origin = el("p", undefined, "org-origin");
+    origin.append(el("span", location.host, "domain-badge"), el("span", "This site: its own agents, on its own origin", "org-origin-note"));
+    home.append(origin, el("div", undefined, "org-nodes"));
+    const hired = el("div", undefined, "org-hired");
+    for (const position of Object.values(Hiring.POSITIONS)) {
+      const box = el("article", undefined, "org-box");
+      box.dataset.box = position.key;
+      box.setAttribute("aria-labelledby", `org-${position.key}-title`);
+      const wire = el("div", undefined, "org-wire");
+      wire.dataset.wire = position.key;
+      wire.append(el("span", `link slot "${position.slot}"`));
+      const head = el("header", undefined, "org-box-head");
+      const title = el("h3", position.title);
+      title.id = `org-${position.key}-title`;
+      head.append(title, el("span", "Hired site", "org-kind"));
+      const current = el("div", undefined, "org-current");
+      const note = el("p", undefined, "org-note");
+      note.setAttribute("role", "status");
+      const candidates = el("details", undefined, "org-candidates");
+      const summary = el("summary", "Candidates");
+      const list = el("ul", undefined, "org-candidate-list");
+      const form = el("form", undefined, "org-paste");
+      const label = el("label", "Paste any network URL");
+      label.htmlFor = `org-${position.key}-paste`;
+      const row = el("div", undefined, "org-paste-row");
+      const field = el("input");
+      field.id = `org-${position.key}-paste`;
+      field.type = "url";
+      field.required = true;
+      field.placeholder = "https://partner.example/partner_network";
+      row.append(field, el("button", "Interview"));
+      const message = el("p", undefined, "org-paste-msg");
+      message.setAttribute("role", "status");
+      form.append(label, row, message);
+      form.addEventListener("submit", HiringBoard.onPaste.bind(null, position.key));
+      candidates.append(summary, list, form);
+      box.append(wire, head, current, note);
+      if (position.signs) {
+        box.append(el("p", undefined, "org-gate"));
+      }
+      box.append(candidates);
+      hired.append(box);
+    }
+    root.replaceChildren(home, hired);
+  }
+
+  /**
+   * Draw this site's agents in its box: each with its name, its network agent, what it
+   * decides and the tools it holds, the deciding ones marked.
+   */
+  static renderHome() {
+    const el = HiringBoard.App.element;
+    const nodes = HiringBoard.root.querySelector(".org-nodes");
+    nodes.replaceChildren();
+    for (const agent of HiringBoard.App.AGENTS) {
+      if (agent.hired) {
+        continue;
+      }
+      const node = el("div", undefined, "org-node");
+      node.dataset.node = agent.network;
+      const head = el("div", undefined, "org-node-head");
+      head.append(el("strong", agent.name), el("code", agent.network));
+      node.append(head);
+      if (HiringBoard.AGENT_TAGS[agent.network]) {
+        node.append(el("span", HiringBoard.AGENT_TAGS[agent.network], "org-tag"));
+      }
+      const tools = (HiringBoard.agentTools.get(agent.network) || []).filter((name) => name.startsWith("website_"));
+      node.append(HiringBoard.toolList(tools, (name) => name.replace(/^website_/, "")));
+      nodes.append(node);
+    }
+  }
+
+  /**
+   * Build a list of tool chips, the deciding tools marked.
+   *
+   * :param names: The tool names as data-tool values.
+   * :param shown: Turns a name into its label.
+   * :return: The list.
+   */
+  static toolList(names, shown) {
+    const el = HiringBoard.App.element;
+    const list = el("ul", undefined, "org-tools");
+    list.setAttribute("aria-label", "Tools");
+    for (const name of names) {
+      const chip = el("li", shown(name), "org-tool");
+      chip.dataset.tool = name;
+      if (HiringBoard.KEY_TOOLS.includes(name)) {
+        chip.classList.add("key");
+      }
+      list.append(chip);
+    }
+    return list;
+  }
+
+  /**
+   * Redraw every position's box: its contractor, its line's verdict color and its
+   * candidates. The frame from build() stays.
+   */
+  static renderPositions() {
+    if (!HiringBoard.root) {
+      return;
+    }
+    for (const position of Object.values(Hiring.POSITIONS)) {
+      HiringBoard.renderPosition(position);
+    }
+    HiringBoard.renderGate();
+  }
+
+  /**
+   * Redraw one position's box.
+   *
+   * :param position: The position's entry in Hiring.POSITIONS.
+   */
+  static renderPosition(position) {
+    const el = HiringBoard.App.element;
+    const box = HiringBoard.root.querySelector(`[data-box="${position.key}"]`);
+    const contractor = Hiring.contractor(position.key);
+    // A message about the last holder is stale once someone else holds the position.
+    const holder = contractor ? contractor.networkUrl : "";
+    if (box.dataset.holder !== undefined && box.dataset.holder !== holder) {
+      box.querySelector(".org-note").textContent = "";
+    }
+    box.dataset.holder = holder;
+    box.classList.toggle("vacant", contractor === null);
+    box.dataset.tier = contractor ? contractor.tier : "";
+    box.dataset.domain = contractor ? new URL(contractor.origin).host : "";
+    const wire = box.querySelector(".org-wire");
+    const verdict = contractor && position.signs ? HiringBoard.verdicts.get(contractor.origin) : undefined;
+    wire.classList.toggle("sent-back", verdict === "send_back");
+    wire.classList.toggle("passed", verdict === "pass");
+    const current = box.querySelector(".org-current");
+    current.replaceChildren();
+    if (contractor === null) {
+      current.append(el("p", `Vacant. Interview a candidate below, then hire it. Until then the assistant cannot call a ${position.title}.`, "org-vacant"));
+    } else {
+      current.append(...HiringBoard.contractorParts(position, contractor));
+    }
+    const candidates = Hiring.state.candidates.filter((item) => item.position === position.key || item.position === null);
+    box.querySelector(".org-candidates > summary").textContent = `Candidates (${candidates.length})`;
+    const list = box.querySelector(".org-candidate-list");
+    list.replaceChildren();
+    for (const candidate of candidates) {
+      list.append(HiringBoard.candidateRow(position, candidate, contractor));
+    }
+  }
+
+  /**
+   * Build the lines about a position's current contractor: who it is, its tier and
+   * sign-off, the tools it shares, its last interview, its budget and its buttons.
+   *
+   * :param position: The position's entry in Hiring.POSITIONS.
+   * :param contractor: The current contractor.
+   * :return: The elements, in order.
+   */
+  static contractorParts(position, contractor) {
+    const el = HiringBoard.App.element;
+    const App = HiringBoard.App;
+    const key = `${position.key}::${contractor.networkUrl}`;
+    // The live interview is shown only when it is the one the contractor was hired or
+    // regraded on; a contractor hired from an older record says "recorded".
+    const found = HiringBoard.results.get(key);
+    const result = found && found.record.interviewedAt === contractor.interviewedAt ? found : null;
+    const parts = [];
+    const who = el("div", undefined, "org-who");
+    who.append(el("strong", contractor.name), el("span", new URL(contractor.origin).host, "domain-badge"), HiringBoard.tierBadge(contractor.tier));
+    parts.push(who);
+    let sign = "";
+    if (!position.signs) {
+      sign = "No sign-off: it only suggests.";
+    } else if (contractor.tier === "qualified") {
+      sign = `Gives a verifiable verdict: this page asks its bridge itself, so its pass can unlock the dispatch (rules ${contractor.policyVersion}).`;
+    } else {
+      sign = "No sign-off: its verdict cannot be checked by this page, so the dispatch stays locked.";
+    }
+    parts.push(el("p", sign, `org-sign ${position.signs && contractor.tier === "qualified" ? "signs" : "no-sign"}`));
+    const shared = result && result.report.sharedActions ? result.report.sharedActions.map((item) => item.name) : [position.action];
+    parts.push(HiringBoard.toolList(shared, (name) => name));
+    const when = HiringBoard.pending.has(key)
+      ? `Interviewed ${HiringBoard.time(contractor.interviewedAt)}${result ? "" : " (recorded)"} · interviewing again now…`
+      : `Interviewed ${HiringBoard.time(contractor.interviewedAt)}${result ? " (live, this visit)" : " (recorded)"}`;
+    parts.push(el("p", when, "org-meta"));
+    const budget = Hiring.budget(contractor.origin);
+    const meter = el("div", undefined, "org-budget");
+    const pips = el("span", undefined, "budget-pips");
+    pips.setAttribute("aria-hidden", "true");
+    for (let index = 0; index < budget.limit; index += 1) {
+      pips.append(el("i", undefined, index < budget.used ? "on" : ""));
+    }
+    const full = budget.used >= budget.limit;
+    meter.append(el("span", "Budget", "budget-label"), pips,
+      el("span", full ? `Budget reached (${budget.used}/${budget.limit})` : `${budget.used}/${budget.limit} calls this visit`, "budget-count"));
+    meter.classList.toggle("full", full);
+    parts.push(meter);
+    const blocked = Hiring.state.blockedThisTurn.find((item) => item.origin === contractor.origin);
+    if (blocked) {
+      parts.push(el("p", blocked.reason, "org-blocked"));
+    }
+    if (HiringBoard.estimates.has(contractor.origin)) {
+      parts.push(el("p", `The consent card estimates ~${HiringBoard.estimates.get(contractor.origin)} tokens a call; real use is higher.`, "org-meta"));
+    }
+    if (result) {
+      parts.push(HiringBoard.reportDetails(result.report));
+    }
+    const actions = el("div", undefined, "org-actions");
+    const again = App.button("Interview", `Interview ${contractor.name} again for ${position.title}`,
+      () => HiringBoard.interview(position.key, contractor.networkUrl));
+    again.disabled = HiringBoard.pending.has(key);
+    actions.append(again, App.button("Fire", `Fire ${contractor.name} from ${position.title}`,
+      () => HiringBoard.fireFromBoard(position.key)));
+    if (position.key === "reviewer") {
+      const onQuorum = contractor.networkUrl === HiringBoard.QUORUMBUS;
+      const back = HiringBoard.swappedFrom ? HiringBoard.swappedFrom.name : Hiring.DEFAULT_HIRES.reviewer.name;
+      const swap = App.button(onQuorum ? `Swap back to ${back}` : "Swap to QuorumBus (advisory)",
+        onQuorum ? `Swap the Reviewer back to ${back}` : "Swap the Reviewer to QuorumBus, an advisory site, to see the dispatch lock",
+        HiringBoard.swapQuorumBus);
+      swap.classList.add("org-swap");
+      actions.append(swap);
+    }
+    parts.push(actions);
+    return parts;
+  }
+
+  /**
+   * Build one candidate's row: who, its tier for this position and when it was
+   * interviewed, and its Interview and Hire (or Swap) buttons. A button that cannot work
+   * is disabled, with the reason beside it.
+   *
+   * :param position: The position's entry in Hiring.POSITIONS.
+   * :param candidate: The candidate, from Hiring.state.candidates.
+   * :param contractor: The position's current contractor, or null.
+   * :return: The row.
+   */
+  static candidateRow(position, candidate, contractor) {
+    const el = HiringBoard.App.element;
+    const App = HiringBoard.App;
+    const key = `${position.key}::${candidate.networkUrl}`;
+    const result = HiringBoard.results.get(key);
+    const found = HiringBoard.hireRecord(position.key, candidate.networkUrl);
+    const row = el("li", undefined, "org-candidate");
+    const who = el("div", undefined, "org-who");
+    who.append(el("strong", found && found.record.name ? found.record.name : candidate.name), el("span", new URL(candidate.origin).host, "domain-badge"));
+    const pending = HiringBoard.pending.has(key);
+    if (pending) {
+      who.append(el("span", "Interviewing…", "tier-badge pending"));
+    } else if (found) {
+      who.append(HiringBoard.tierBadge(found.record.tier));
+    } else {
+      who.append(el("span", "Not interviewed", "tier-badge none"));
+    }
+    row.append(who);
+    const source = {default: "Listed", pasted: "Pasted", recruiter: "Found by the Recruiter"}[candidate.source] || candidate.source;
+    const when = found ? ` · interviewed ${HiringBoard.time(found.record.interviewedAt)}${found.live ? "" : " (recorded)"}` : "";
+    row.append(el("p", `${source}${when}`, "org-meta"));
+    if (result) {
+      row.append(HiringBoard.reportDetails(result.report));
+    }
+    const isCurrent = contractor !== null && contractor.networkUrl === candidate.networkUrl;
+    const actions = el("div", undefined, "org-actions");
+    const interview = App.button("Interview", `Interview ${candidate.name} for ${position.title}`,
+      () => HiringBoard.interview(position.key, candidate.networkUrl));
+    interview.disabled = pending;
+    actions.append(interview);
+    if (isCurrent) {
+      actions.append(el("span", `Holds the position`, "org-why"));
+    } else {
+      const label = contractor === null ? "Hire" : "Swap";
+      const hire = App.button(label, `${label} ${candidate.name} as ${position.title}`,
+        () => HiringBoard.hireFromBoard(position.key, candidate.networkUrl));
+      hire.classList.add("org-hire");
+      const problem = HiringBoard.hireProblem(position.key, candidate.networkUrl);
+      if (problem) {
+        hire.disabled = true;
+        const why = el("span", problem, "org-why");
+        why.id = `org-why-${position.key}-${Hiring.state.candidates.indexOf(candidate)}`;
+        hire.setAttribute("aria-describedby", why.id);
+        actions.append(hire, why);
+      } else {
+        actions.append(hire);
+        if (position.signs && found.record.tier === "advisory") {
+          actions.append(el("span", "Advisory: no sign-off", "org-why"));
+        }
+      }
+    }
+    row.append(actions);
+    return row;
+  }
+
+  /**
+   * Build the collapsible interview report: the summary, each check with its time, what
+   * the official checker would say and the diagnostics.
+   *
+   * :param report: The probe's report.
+   * :return: The details element.
+   */
+  static reportDetails(report) {
+    const el = HiringBoard.App.element;
+    const details = el("details", undefined, "org-report");
+    details.append(el("summary", `Interview checks · ${report.checks.length} in ${(report.totalMs / 1000).toFixed(1)} s`));
+    details.append(el("p", report.summary));
+    const list = el("ol", undefined, "org-checks");
+    for (const check of report.checks) {
+      const item = el("li", undefined, check.ok ? "ok" : "fail");
+      item.append(el("span", `${check.ok ? "✓" : "✗"} ${check.id}`, "check-id"), el("span", `${check.ms} ms`, "check-ms"), el("span", check.detail, "check-detail"));
+      list.append(item);
+    }
+    details.append(list);
+    if (report.officialCheckerWouldSay) {
+      details.append(el("p", `Official checker would say: ${report.officialCheckerWouldSay.note}`, report.officialCheckerWouldSay.misreport ? "org-checker misreport" : "org-checker"));
+    }
+    if (report.diagnostics.length) {
+      details.append(el("p", `Diagnostics: ${report.diagnostics.join(", ")}`, "org-meta"));
+    }
+    return details;
+  }
+
+  /**
+   * Build a tier badge.
+   *
+   * :param tier: "qualified", "advisory" or "unreachable".
+   * :return: The badge.
+   */
+  static tierBadge(tier) {
+    return HiringBoard.App.element("span", HiringBoard.TIER_LABELS[tier] || tier, `tier-badge ${tier}`);
+  }
+
+  /**
+   * Show the dispatch gate on the Reviewer's box: open, or locked with its reason.
+   */
+  static renderGate() {
+    const line = HiringBoard.root && HiringBoard.root.querySelector(".org-gate");
+    const page = HiringBoard.App && HiringBoard.App.page;
+    if (!line || !page) {
+      return;
+    }
+    const gate = page.dispatchGate();
+    line.textContent = gate.ok
+      ? `Dispatch gate: open${page.tasks.size ? ", every card passed" : ""}.`
+      : `Dispatch gate: locked. ${gate.reason}`;
+    line.classList.toggle("locked", !gate.ok);
+  }
+
+  /**
+   * Write a date-time the way the board shows it.
+   *
+   * :param iso: An ISO date-time string, or null.
+   * :return: Such as "Dec 14, 10:26", or "never".
+   */
+  static time(iso) {
+    if (!iso) {
+      return "never";
+    }
+    return new Intl.DateTimeFormat("en-US", {month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23"}).format(new Date(iso));
   }
 }

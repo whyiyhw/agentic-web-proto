@@ -21,47 +21,62 @@ const directReviews = new Map();
  */
 export class App {
   /**
-   * The roster. This is the data the assistant reads. network names the agent or link
-   * slot in opc_fleet_console.hocon that does the job. hired marks a position held by
-   * another site (hiring.js); tasks are assigned to this site's own agents only. Status
-   * is a demo state.
+   * The roster, by the plan's org chart: this site's front desk, Builder and Publisher,
+   * then the hired positions. This is the data the assistant reads. network names the
+   * agent or link slot in opc_fleet_console.hocon that does the job. hired marks a
+   * position held by another site (hiring.js). assignable marks the agents a task can be
+   * queued for: Builder and Publisher only. Status is a demo state.
    */
   static AGENTS = [
     {
+      id: "frontdesk",
+      name: "Front desk",
+      role: "This site · the assistant",
+      skill: "Talks with you, hands work to Builder and Publisher, sends cards to the hired sites once you agree, and submits the demo job.",
+      status: "ready",
+      network: "opc_fleet_assistant",
+      hired: false,
+      assignable: false,
+    },
+    {
       id: "builder",
       name: "Builder",
-      role: "Software construction",
+      role: "This site · software construction",
       skill: "Builds the work and drafts each task's release card: a title, one claim and its source.",
       status: "ready",
       network: "release_builder",
       hired: false,
+      assignable: true,
     },
     {
       id: "publisher",
       name: "Publisher",
-      role: "Distribution",
+      role: "This site · distribution",
       skill: "Turns a release card that passed review into a short release note or blog intro.",
       status: "ready",
       network: "publisher_agent",
       hired: false,
+      assignable: true,
     },
     {
       id: "reviewer",
       name: "Reviewer",
       role: "Hired site · release review",
-      skill: "Another site's agent network checks each release card. Only its verdict, fetched by this page, can unlock the dispatch.",
+      skill: "Another site checks each release card. Only its verdict, fetched by this page, can unlock the dispatch.",
       status: "hired",
       network: "reviewer",
       hired: true,
+      assignable: false,
     },
     {
       id: "recruiter",
       name: "Recruiter",
       role: "Hired site · finds agent sites",
-      skill: "Another site's agent network searches the open agentic web for sites to hire. It only suggests.",
+      skill: "Another site searches the open agentic web for sites to hire. It only suggests.",
       status: "hired",
       network: "recruiter",
       hired: true,
+      assignable: false,
     },
   ];
 
@@ -289,23 +304,25 @@ export class App {
     this.form.addEventListener("submit", this.onSubmit.bind(this));
     this.jobForm.addEventListener("submit", this.onJobSubmit.bind(this));
     this.jobNameField.addEventListener("input", this.clearMessage.bind(this));
-    // Hiring or replacing the Reviewer changes what the dispatch gate accepts.
+    // Hiring or replacing the Reviewer changes what the dispatch gate accepts, and the
+    // roster names who holds each hired position.
     document.addEventListener("opc:hiring", this.renderQueue.bind(this));
+    document.addEventListener("opc:hiring", this.renderRoster.bind(this));
     this.renderRoster();
     this.renderPresets();
     this.renderQueue();
   }
 
   /**
-   * List the ids of the agents a task can be assigned to: this site's own agents, not
-   * the hired sites. For the assistant's action schemas.
+   * List the ids of the agents a task can be assigned to: Builder and Publisher, not the
+   * front desk or the hired sites. For the assistant's action schemas.
    *
    * :return: The ids in roster order.
    */
   agentIds() {
     const ids = [];
     for (const agent of App.AGENTS) {
-      if (!agent.hired) {
+      if (agent.assignable) {
         ids.push(agent.id);
       }
     }
@@ -313,18 +330,34 @@ export class App {
   }
 
   /**
-   * Render one article per agent, with its role and what it can do.
+   * Render the roster in two groups, this site's agents and the hired positions, one
+   * card per agent with its role and what it does. A hired position's card names the
+   * site that holds it now, with its domain and tier, or says it is vacant.
    */
   renderRoster() {
     const list = document.querySelector("#fleet-roster");
-    for (const agent of App.AGENTS) {
-      const article = App.element("article", undefined, "menu-item");
-      const heading = App.element("div", undefined, "item-heading");
-      heading.append(App.element("h3", agent.name),
-        App.element("strong", agent.status, `agent-status ${agent.status}`));
-      article.append(heading, App.element("p", agent.role, "dietary"),
-        App.element("p", agent.skill));
-      list.append(article);
+    list.replaceChildren();
+    for (const [hired, label] of [[false, "This site"], [true, "Hired"]]) {
+      list.append(App.element("h3", label, "roster-group"));
+      for (const agent of App.AGENTS) {
+        if (agent.hired !== hired) {
+          continue;
+        }
+        const article = App.element("article", undefined, "menu-item");
+        article.dataset.agent = agent.id;
+        const heading = App.element("div", undefined, "item-heading");
+        heading.append(App.element("h3", agent.name),
+          App.element("strong", agent.status, `agent-status ${agent.status}`));
+        article.append(heading, App.element("p", agent.role, "dietary"),
+          App.element("p", agent.skill));
+        if (hired) {
+          const contractor = Hiring.contractor(agent.id);
+          article.append(App.element("p", contractor === null
+            ? "Vacant: hire a site on the hiring board."
+            : `Held by ${contractor.name} · ${new URL(contractor.origin).host} · ${contractor.tier}`, "roster-holder"));
+        }
+        list.append(article);
+      }
     }
   }
 
@@ -639,7 +672,7 @@ export class App {
       return App.refusal("No Reviewer is hired. Hire one on the hiring board first.", "reviewer");
     }
     if (reviewer.tier !== "qualified" || !reviewer.bridgeUrl) {
-      return App.refusal(`The Reviewer ${reviewer.origin} is advisory: it gives no verdict this page can check. Hire a qualified Reviewer.`, "reviewer");
+      return App.refusal(`The Reviewer ${reviewer.origin} is ${reviewer.tier}: it gives no verdict this page can check. Hire a qualified Reviewer.`, "reviewer");
     }
     if (this.verifying.has(task.id)) {
       return App.refusal(`${task.id}'s card is already being verified.`, "taskId");
@@ -715,6 +748,10 @@ export class App {
       }
       this.version += 1;
       this.renderQueue();
+      // The hiring board colors the line to the Reviewer from this direct verdict.
+      document.dispatchEvent(new CustomEvent("opc:review", {
+        detail: {taskId: task.id, verdict: answer.verdict, reviewerOrigin: reviewer.origin},
+      }));
       document.querySelector("#queue-status").textContent = answer.verdict === "pass"
         ? `${reviewer.origin} passed the card for ${task.id}.`
         : `${reviewer.origin} sent the card for ${task.id} back.`;
@@ -805,7 +842,7 @@ export class App {
       return App.refusal("No Reviewer is hired, so no card can be verified.", "review");
     }
     if (reviewer.tier !== "qualified") {
-      return App.refusal(`Hire a Reviewer that gives verifiable verdicts: ${reviewer.origin} is advisory, with no sign-off.`, "review");
+      return App.refusal(`Hire a Reviewer that gives verifiable verdicts: ${reviewer.origin} is ${reviewer.tier}, with no sign-off.`, "review");
     }
     for (const task of this.tasks.values()) {
       const problem = App.cardProblem(task, reviewer);
@@ -848,7 +885,7 @@ export class App {
 
   /**
    * Render the task queue list, its review controls, the metrics bar and the submit
-   * button. It moves no focus.
+   * button, then send "opc:queue" for the hiring board. It moves no focus.
    */
   renderQueue() {
     this.taskList.replaceChildren();
@@ -879,6 +916,8 @@ export class App {
       jobHint.hidden = this.tasks.size > 0 && gate.ok;
     }
     this.renderMetrics();
+    // The hiring board shows the dispatch gate on the Reviewer's box.
+    document.dispatchEvent(new CustomEvent("opc:queue"));
   }
 
   /**
