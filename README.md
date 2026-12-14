@@ -49,16 +49,22 @@ Before a hire, the page **interviews** the candidate with `contractor-probe.js`:
 
 1. **Static layer.** It reads the candidate's `agent-manifest.json`, network file and
    `links.json` the way the runtime does, and checks CORS, the network name and the
-   runtime's own validation. If any of this fails, the candidate is **Unreachable** and
-   cannot be hired.
+   runtime's own validation. It reads at most 512 KB of each file and at most 100 tools
+   entries in the network, so a huge or dense network cannot stall the page. If any of
+   this fails, the candidate is **Unreachable** and cannot be hired. A candidate on the
+   visitor's own machine (`localhost`, `127.0.0.1`, `[::1]`) is refused unless the page
+   itself runs there.
 2. **Live layer.** It loads the candidate's action bridge in a hidden frame, as the
    runtime does, and asks which actions the bridge really shares with this page's origin.
    Then it applies the runtime's rule for which agents get them, checks the position's
    contract, and runs the contract's fixed work samples (reads only, no model).
    - **Qualified:** the shared actions meet the contract.
-   - **Advisory:** the bridge cannot be loaded, times out (8 s), or shares the wrong
-     tools. The diagnostics say which: `bridge unavailable`, `timed out`,
+   - **Advisory:** the bridge cannot be loaded, times out (8 s), answers with a catalog
+     the runtime's registry refuses (the runtime then registers none of it), or shares
+     the wrong tools. The diagnostics say which: `bridge unavailable`, `timed out`,
      `contract mismatch` or `mcp only`. An advisory Reviewer can talk but cannot sign off.
+
+   Interviews run one at a time.
 
 Hire, swap and fire are buttons on the board. A hire binds the link slot in page memory
 (`engine.top.network.setLink`) and in `localStorage`, so the binding survives a reload.

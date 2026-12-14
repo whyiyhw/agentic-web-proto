@@ -374,6 +374,81 @@ test("without work samples a recruiter still qualifies and a reviewer does not",
   assert.deepEqual(reviewer.diagnostics, ["contract mismatch"]);
 });
 
+test("review #4: a network file over 512 KB is not read to the end, and one with over 100 entries is refused", async () => {
+  const web = FixtureWeb.fetch();
+  const network = (count, instructions) => JSON.stringify({
+    tools: Array.from({ length: count }, (_, index) => ({
+      name: `a${index}`,
+      function: { description: "d", parameters: { type: "object", properties: { request: { type: "string" } }, required: ["request"] } },
+      instructions,
+      tools: [],
+    })),
+  });
+  const files = {
+    "/agent-manifest.json": JSON.stringify({ networks: [{ name: "big_net", hocon: "big_net.network.json" }, { name: "dense_net", hocon: "dense_net.network.json" }] }),
+    "/big_net.network.json": network(4, "x".repeat(3 * 1024 * 1024 / 4)),
+    "/dense_net.network.json": network(ContractorProbe.MAX_TOOLS + 1, "i"),
+  };
+  const fetchImpl = async (url, init) => {
+    const target = new URL(url);
+    if (target.hostname !== "big.fixture.test") {
+      return web(url, init);
+    }
+    const body = files[target.pathname];
+    return body ? new Response(body, { status: 200, headers: { "Access-Control-Allow-Origin": "*" } }) : new Response("Not found", { status: 404 });
+  };
+  const started = performance.now();
+  const big = await ContractorProbe.probe("https://big.fixture.test/big_net", options({ position: "reviewer", fetchImpl }));
+  assert.equal(big.tier, "unreachable");
+  assert.match(check(big, "network-file").detail, /larger than 512 KB/);
+  assert.ok(performance.now() - started < 2000);
+  const dense = await ContractorProbe.probe("https://big.fixture.test/dense_net", options({ position: "reviewer", fetchImpl }));
+  assert.equal(dense.tier, "unreachable");
+  assert.match(check(dense, "network-file").detail, /101 tools entries; the probe reads networks of at most 100/);
+  const declared = async (url, init) => {
+    const answer = await fetchImpl(url, init);
+    return new URL(url).pathname === "/big_net.network.json"
+      ? new Response("{}", { status: 200, headers: { "Access-Control-Allow-Origin": "*", "Content-Length": String(5 * 1024 * 1024) } })
+      : answer;
+  };
+  const header = await ContractorProbe.probe("https://big.fixture.test/big_net", options({ position: "reviewer", fetchImpl: declared }));
+  assert.match(check(header, "network-file").detail, /larger than 512 KB/);
+});
+
+test("review #10: a catalog the runtime's registry refuses gives the callers nothing, so it is not qualified", async () => {
+  class SloppyBridge extends FixtureBridge {
+    async request(type, payload) {
+      const value = await super.request(type, payload);
+      return type === "catalog" ? value.map(({ description, ...rest }) => rest) : value;
+    }
+  }
+  const report = await ContractorProbe.probe("https://review-desk.fixture.test/review_toolbox", options({ position: "reviewer", bridgeClient: SloppyBridge }));
+  assert.equal(report.tier, "advisory");
+  assert.deepEqual(report.diagnostics, ["bridge unavailable"]);
+  assert.match(check(report, "catalog").detail, /the runtime refuses this catalog.*review_release_card: Action requires name, description/);
+  assert.deepEqual(report.sharedActions, []);
+  class BadSchemaBridge extends FixtureBridge {
+    async request(type, payload) {
+      const value = await super.request(type, payload);
+      return type === "catalog" ? value.map((item) => ({ ...item, inputSchema: { ...item.inputSchema, pattern: ".*" } })) : value;
+    }
+  }
+  const schema = await ContractorProbe.probe("https://review-desk.fixture.test/review_toolbox", options({ position: "reviewer", bridgeClient: BadSchemaBridge }));
+  assert.equal(schema.tier, "advisory");
+  assert.match(check(schema, "catalog").detail, /Unsupported action schema keyword: pattern/);
+});
+
+test("review #20: a candidate on the visitor's own machine needs a page on that machine", async () => {
+  for (const url of ["http://localhost:8149/any_net", "https://127.0.0.1/any_net", "http://[::1]:8149/any_net"]) {
+    const { report } = await ContractorProbe.inspect(url, options({ allowLoopback: false }));
+    assert.equal(report.tier, "unreachable", url);
+    assert.match(check(report, "url").detail, /visitor's own machine/);
+  }
+  // Node, and a page that is itself on this machine, may.
+  const { report } = await ContractorProbe.inspect("http://localhost:8149/any_net", options({ callerOrigin: "http://127.0.0.1:8124" }));
+  assert.equal(check(report, "url").ok, true);
+});
+
 test("an unknown position is refused", async () => {
   await assert.rejects(ContractorProbe.probe("https://review-desk.fixture.test/review_toolbox", options({ position: "janitor" })), RangeError);
   assert.deepEqual(Object.keys(POSITIONS), ["reviewer", "recruiter"]);

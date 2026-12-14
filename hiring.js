@@ -101,7 +101,9 @@ export class Hiring {
   static TIERS = ["qualified", "advisory", "unreachable"];
 
   /**
-   * Hosts where a network URL may use http. Every other host needs https.
+   * Hosts on the visitor's own machine. A network URL may use http only on one of them,
+   * and only a page that is itself on one of them takes such a candidate: an interview
+   * from the public page would make the visitor's browser call their own machine.
    */
   static LOOPBACK_HOSTS = ["localhost", "127.0.0.1", "[::1]"];
 
@@ -397,7 +399,7 @@ export class Hiring {
    * Say why a text is not a network URL another site can call. A network URL is the
    * folder that holds agent-manifest.json, then the network name, as the runtime reads it
    * (runtime/remote.js): https, or http on this machine, no query, no "#" and no "/" at
-   * the end.
+   * the end. A host on this machine is taken only when this page is on this machine too.
    *
    * :param text: The text to check.
    * :return: "" for a network URL, otherwise the reason.
@@ -412,6 +414,9 @@ export class Hiring {
     const local = Hiring.LOOPBACK_HOSTS.includes(url.hostname);
     if (url.protocol !== "https:" && !(url.protocol === "http:" && local)) {
       return `${url.href} must use https.`;
+    }
+    if (local && typeof location !== "undefined" && !Hiring.LOOPBACK_HOSTS.includes(location.hostname)) {
+      return `${url.href} is on your own machine. Only a copy of this page running on your machine can interview it.`;
     }
     if (url.username || url.password || url.search || url.hash || String(text).includes("#")) {
       return `${url.href} must have no login, query or "#".`;
@@ -565,9 +570,16 @@ export class HiringBoard {
   static results = new Map();
 
   /**
-   * The interviews running now, by the same key: a promise of {report, record}.
+   * The interviews running or waiting now, by the same key: a promise of {report, record}.
    */
   static pending = new Map();
+
+  /**
+   * The end of the line of interviews. They run one at a time, so a burst of them (the
+   * load-time ones, a visitor clicking Interview on many candidates) never loads several
+   * partner bridges and network files at once.
+   */
+  static queue = Promise.resolve();
 
   /**
    * The origin each link slot is bound to now, by slot, so a swap or a fire knows which
@@ -722,7 +734,8 @@ export class HiringBoard {
    * Interview a candidate for a position with contractor-probe.js, keep the result, and
    * regrade the current contractor when it is the one interviewed. A Reviewer runs its
    * work samples, which are pure code and give its rules version; a Recruiter is graded
-   * on its catalog only, so no search runs on the partner's site.
+   * on its catalog only, so no search runs on the partner's site. Interviews wait in
+   * one line (queue); asking again for one that is waiting or running joins it.
    *
    * :param position: A key of Hiring.POSITIONS.
    * :param networkUrl: The candidate's network URL.
@@ -734,10 +747,11 @@ export class HiringBoard {
     if (HiringBoard.pending.has(key)) {
       return HiringBoard.pending.get(key);
     }
-    const running = HiringBoard.runInterview(position, networkUrl).finally(() => {
+    const running = HiringBoard.queue.then(() => HiringBoard.runInterview(position, networkUrl)).finally(() => {
       HiringBoard.pending.delete(key);
       HiringBoard.renderPositions();
     });
+    HiringBoard.queue = running.catch(() => {});
     HiringBoard.pending.set(key, running);
     HiringBoard.renderPositions();
     return running;

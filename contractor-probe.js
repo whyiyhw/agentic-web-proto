@@ -23,7 +23,7 @@
 // own agents". The probe follows the runtime and says when the checker would misreport.
 
 import { ActionBridgeClient, sameOriginAsset } from "./runtime/action-transport.js";
-import { validateData } from "./runtime/actions.js";
+import { ActionRegistry, validateData } from "./runtime/actions.js";
 import { parseHocon } from "./runtime/hocon.js";
 import { AgentNetwork, validateNetwork } from "./runtime/kernel.js";
 import { resolveUrl } from "./runtime/remote.js";
@@ -195,9 +195,24 @@ export class ContractorProbe {
   static TIMEOUT_MS = 8000;
 
   /**
-   * Hosts where a partner may use http. Every other host needs https.
+   * Hosts where a partner may use http. Every other host needs https. A page that is
+   * not on one of them may not interview a candidate on one (allowLoopback).
    */
   static LOOPBACK_HOSTS = ["localhost", "127.0.0.1", "[::1]"];
+
+  /**
+   * The most bytes the probe reads of one public file. A network file of megabytes would
+   * keep the page's main thread busy parsing and validating it for seconds, past any
+   * time limit, since that work is synchronous. Real network files are tens of KB.
+   */
+  static MAX_FILE_BYTES = 512 * 1024;
+
+  /**
+   * The most tools entries (agents, toolboxes, links) a network file may have. The
+   * runtime's validation and the wiring grow with entries times references, so a dense
+   * network of a few hundred agents takes seconds; 100 takes a few milliseconds.
+   */
+  static MAX_TOOLS = 100;
 
   /**
    * The reasons an advisory grade names. "checker misreport" is a note that does not
@@ -223,11 +238,14 @@ export class ContractorProbe {
    * :param networkUrl: The candidate's network URL: the folder that holds its
    *   agent-manifest.json, then the network name, such as https://partner.example/partner_net.
    * :param options: {position, callerOrigin, timeoutMs, workSamples, fetchImpl, enforceCors,
-   *   bridgeClient}. position is a key of POSITIONS. callerOrigin is the origin the partner
-   *   sees; in a browser the bridge always sees the page's own origin. workSamples false
-   *   skips the work samples. fetchImpl, enforceCors and bridgeClient are for Node and tests:
-   *   enforceCors makes the probe read Access-Control-Allow-Origin itself, since Node's
-   *   fetch does not enforce CORS, and bridgeClient stands in for ActionBridgeClient.
+   *   bridgeClient, allowLoopback}. position is a key of POSITIONS. callerOrigin is the
+   *   origin the partner sees; in a browser the bridge always sees the page's own origin.
+   *   workSamples false skips the work samples. allowLoopback lets a candidate on this
+   *   machine (localhost, 127.0.0.1, [::1]) be interviewed; by default only a page that is
+   *   itself on this machine, or Node, may. fetchImpl, enforceCors and bridgeClient are
+   *   for Node and tests: enforceCors makes the probe read Access-Control-Allow-Origin
+   *   itself, since Node's fetch does not enforce CORS, and bridgeClient stands in for
+   *   ActionBridgeClient.
    * :return: A promise of the report: {url, origin, callerOrigin, network, tier, position,
    *   checks, sharedActions, wiring, agentWired, officialCheckerWouldSay, links,
    *   diagnostics, summary, totalMs}. checks are {id, ok, ms, detail}. diagnostics name
@@ -243,12 +261,13 @@ export class ContractorProbe {
     fetchImpl = globalThis.fetch,
     enforceCors = typeof document === "undefined",
     bridgeClient = ActionBridgeClient,
+    allowLoopback = undefined,
   } = {}) {
     if (!Object.hasOwn(POSITIONS, position)) {
       throw new RangeError(`Unknown position ${JSON.stringify(position)}. Use one of: ${Object.keys(POSITIONS).join(", ")}.`);
     }
     const started = performance.now();
-    const found = await ContractorProbe.inspect(networkUrl, { callerOrigin, timeoutMs, fetchImpl, enforceCors });
+    const found = await ContractorProbe.inspect(networkUrl, { callerOrigin, timeoutMs, fetchImpl, enforceCors, allowLoopback });
     const report = found.report;
     report.position = position;
     if (report.tier !== "unreachable") {
@@ -263,7 +282,8 @@ export class ContractorProbe {
    * and work out which agents would get which actions, from the manifest alone.
    *
    * :param networkUrl: The candidate's network URL.
-   * :param options: {callerOrigin, timeoutMs, fetchImpl, enforceCors}, as for probe().
+   * :param options: {callerOrigin, timeoutMs, fetchImpl, enforceCors, allowLoopback}, as
+   *   for probe().
    * :return: A promise of {report, manifest, network, folder}. report.tier is
    *   "unreachable" when a check failed, otherwise null until the live layer grades it.
    *   report.wiring is then the most the network could give: it treats every action in
@@ -274,8 +294,18 @@ export class ContractorProbe {
     timeoutMs = ContractorProbe.TIMEOUT_MS,
     fetchImpl = globalThis.fetch,
     enforceCors = typeof document === "undefined",
+    allowLoopback = undefined,
   } = {}) {
     const started = performance.now();
+    if (allowLoopback === undefined) {
+      let callerHost = "";
+      try {
+        callerHost = new URL(callerOrigin).hostname;
+      } catch (error) {
+        callerHost = "";
+      }
+      allowLoopback = typeof document === "undefined" || ContractorProbe.LOOPBACK_HOSTS.includes(callerHost);
+    }
     const report = {
       url: String(networkUrl),
       origin: null,
@@ -315,6 +345,8 @@ export class ContractorProbe {
       problem = "must end in the network name, with no \"/\" at the end, no query and no \"#\"";
     } else if (url.protocol === "http:" && !ContractorProbe.LOOPBACK_HOSTS.includes(url.hostname)) {
       problem = "uses http; use https for every host but localhost, 127.0.0.1 and [::1]";
+    } else if (!allowLoopback && ContractorProbe.LOOPBACK_HOSTS.includes(url.hostname)) {
+      problem = "is on the visitor's own machine; only a page that runs on that machine may interview it";
     }
     ContractorProbe.record(report.checks, "url", !problem, t0, problem || "network URL is well formed");
     if (problem) {
@@ -367,6 +399,11 @@ export class ContractorProbe {
         } catch (error) {
           detail = `${networkFile.url} does not parse: ${error.message}`;
         }
+      }
+      const entries = config !== null && Array.isArray(config.tools) ? config.tools.length : 0;
+      if (entries > ContractorProbe.MAX_TOOLS) {
+        detail = `${networkFile.url} has ${entries} tools entries; the probe reads networks of at most ${ContractorProbe.MAX_TOOLS}`;
+        config = null;
       }
       ContractorProbe.record(report.checks, "network-file", config !== null, t0, detail);
       if (config === null) {
@@ -487,6 +524,27 @@ export class ContractorProbe {
         ContractorProbe.noShared(found);
         diagnostics.push(ContractorProbe.DIAGNOSTICS.unavailable);
         advisory("The bridge answered with an invalid catalog.");
+        return;
+      }
+      // The runtime registers the whole catalog or none of it (action-transport.js,
+      // discoverRemoteActions): one entry its registry refuses, such as one without a
+      // description or with a schema it does not support, leaves the callers nothing.
+      const registry = new ActionRegistry();
+      let refused = "";
+      for (const definition of catalog) {
+        try {
+          registry.register({ base: folder, network: report.network }, definition, () => null);
+        } catch (error) {
+          const name = definition && typeof definition.name === "string" ? definition.name : "an action";
+          refused = `${name}: ${error.message}`;
+          break;
+        }
+      }
+      if (refused) {
+        ContractorProbe.record(report.checks, "catalog", false, t0, `the runtime refuses this catalog, so it registers none of its actions (${refused})`);
+        ContractorProbe.noShared(found);
+        diagnostics.push(ContractorProbe.DIAGNOSTICS.unavailable);
+        advisory(`Bridge unavailable: the runtime refuses its catalog (${refused}).`);
         return;
       }
       report.sharedActions = catalog.filter((item) => item && typeof item.name === "string").map((item) => ({
@@ -875,8 +933,34 @@ export class ContractorProbe {
         return { ok: false, url: finalUrl, problem: `${finalUrl} sends Access-Control-Allow-Origin "${allowed}", which leaves out ${context.callerOrigin}` };
       }
     }
+    // Read at most MAX_FILE_BYTES, so a huge file stops here instead of in the parser.
+    const limit = ContractorProbe.MAX_FILE_BYTES;
+    const tooBig = { ok: false, url: finalUrl, problem: `${finalUrl} is larger than ${limit / 1024} KB, the most the probe reads` };
+    if (Number(response.headers.get("content-length")) > limit) {
+      return tooBig;
+    }
     try {
-      return { ok: true, url: finalUrl, text: await response.text() };
+      if (!response.body) {
+        const text = await response.text();
+        return text.length > limit ? tooBig : { ok: true, url: finalUrl, text };
+      }
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      let text = "";
+      let size = 0;
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) {
+          break;
+        }
+        size += value.byteLength;
+        if (size > limit) {
+          reader.cancel().catch(() => {});
+          return tooBig;
+        }
+        text += decoder.decode(value, { stream: true });
+      }
+      return { ok: true, url: finalUrl, text: text + decoder.decode() };
     } catch (error) {
       return { ok: false, url: finalUrl, problem: `${finalUrl} could not be read to the end`, timedOut: context.signal.aborted };
     }
