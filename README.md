@@ -67,8 +67,13 @@ Before a hire, the page **interviews** the candidate with `contractor-probe.js`:
    Interviews run one at a time.
 
 Hire, swap and fire are buttons on the board. A hire binds the link slot in page memory
-(`engine.top.network.setLink`) and in `localStorage`, so the binding survives a reload.
-Firing unbinds it in both and removes the origin from the runtime's allowed peers. When the
+(`engine.top.network.setLink`) and in `localStorage`, as the runtime reads it.
+Firing unbinds it in both and removes the origin from the runtime's allowed peers. The
+hires, the budgets used and the swap's way back are kept in `sessionStorage`: a reload in
+the same tab keeps them, so a reload cannot reset a budget, and a new tab starts from the
+default hires. What is read back is checked like a hire, keeps the tier of its last
+interview, is bound again and is interviewed again in the background; a verify waits for
+that interview. When the
 page opens, Review Desk (Reviewer) and Rayo (Recruiter) are already hired and are
 interviewed again in the background. The Reviewer box has a one-click "Swap to QuorumBus
 (does not implement opc-release-review/1)", which shows the dispatch gate lock, and

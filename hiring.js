@@ -40,7 +40,11 @@
 //   Hiring.reset()                   Back to the default hires, for tests.
 //
 // Every change dispatches "opc:hiring" on document with the snapshot as detail, so the
-// page can re-render and the link slot binding can follow the current contractor.
+// page can re-render and the link slot binding can follow the current contractor, and
+// saves the hires, the budgets and the one-click swap's way back in sessionStorage: a
+// reload in the same tab keeps them (and a reload cannot reset a budget), a new tab
+// starts from the default hires. What is read back is checked like any hire, keeps its
+// recorded tier and is interviewed again on load, like the default hires.
 //
 // HiringBoard, the page's hiring board, which is also the boundary diagram: this site's
 // box with its own agents and the tools they hold, and one dashed origin box per hired
@@ -114,6 +118,17 @@ export class Hiring {
   static MAX_POLICY_VERSION = 64;
 
   /**
+   * The most characters of a contractor's name the page keeps. The name is the brand
+   * the site gives itself, so the page shows it after the host, marked as such.
+   */
+  static MAX_NAME = 60;
+
+  /**
+   * The sessionStorage key that keeps the hiring state across reloads of one tab.
+   */
+  static STORAGE_KEY = "opc-hiring-v1";
+
+  /**
    * The tiers an interview gives (contractor-probe.js).
    */
   static TIERS = ["qualified", "advisory", "unreachable"];
@@ -174,11 +189,11 @@ export class Hiring {
   /**
    * The current state. Read it through the methods below, which return copies.
    */
-  static state = Hiring.initialState();
+  static state = Hiring.restore(Hiring.initialState());
 
   /**
-   * Build the state the page opens with: the default hires, empty budgets, no partners of
-   * hired sites, no blocked calls and the default candidates.
+   * Build the state a new tab opens with: the default hires, empty budgets, no partners
+   * of hired sites, no blocked calls, no swap to undo and the default candidates.
    *
    * :return: The state.
    */
@@ -203,7 +218,90 @@ export class Hiring {
       partners: new Map(),
       blockedThisTurn: [],
       candidates: candidates,
+      swappedFrom: null,
     };
+  }
+
+  /**
+   * Bring back what save() kept in this tab, into a fresh state, after checking each
+   * part: a contractor must pass recordProblem() as a hire does (a vacant position stays
+   * vacant), a budget is a host with a whole number of calls up to the limit, and the
+   * swap's way back is a network URL. Anything else is left at its default. A restored
+   * contractor keeps the tier of its last interview, and the board interviews it again
+   * on load; it is listed as a candidate too, so it can be hired back after a swap.
+   *
+   * :param state: A state from initialState(), changed in place.
+   * :return: The state.
+   */
+  static restore(state) {
+    let saved = null;
+    try {
+      saved = JSON.parse(sessionStorage.getItem(Hiring.STORAGE_KEY));
+    } catch (error) {
+      // No storage here (Node, the action bridge's frame, a blocked storage): defaults.
+      return state;
+    }
+    if (saved === null || typeof saved !== "object" || saved.version !== 1) {
+      return state;
+    }
+    const host = /^(?:[a-z0-9-]+(?:\.[a-z0-9-]+)*|\[[0-9a-f:.]+\])(?::\d{1,5})?$/i;
+    for (const key of Object.keys(Hiring.POSITIONS)) {
+      const record = saved.contractors && typeof saved.contractors === "object" ? saved.contractors[key] : undefined;
+      if (record === null) {
+        state.contractors[key] = null;
+        continue;
+      }
+      let problem = "not a record";
+      try {
+        problem = record && typeof record === "object" ? Hiring.recordProblem(key, record) : problem;
+      } catch (error) {
+        problem = error.message;
+      }
+      if (problem) {
+        continue;
+      }
+      const contractor = Hiring.contractorRecord(record);
+      state.contractors[key] = contractor;
+      if (!state.candidates.some((item) => item.networkUrl === contractor.networkUrl)) {
+        state.candidates.push({
+          networkUrl: contractor.networkUrl, origin: contractor.origin, name: contractor.name,
+          position: key, tier: contractor.tier, interviewedFor: key, interviewedAt: contractor.interviewedAt,
+          source: "restored", addedAt: null,
+        });
+      }
+    }
+    for (const [name, used] of Array.isArray(saved.budgets) ? saved.budgets : []) {
+      if (typeof name === "string" && host.test(name) && Number.isInteger(used) && used > 0) {
+        state.budgets.set(name, Math.min(used, Hiring.BUDGET_LIMIT));
+      }
+    }
+    for (const [name, partnerOf] of Array.isArray(saved.partners) ? saved.partners : []) {
+      if (typeof name === "string" && host.test(name) && typeof partnerOf === "string" && host.test(partnerOf)) {
+        state.partners.set(name, partnerOf);
+      }
+    }
+    if (typeof saved.swappedFrom === "string" && !Hiring.networkUrlProblem(saved.swappedFrom)) {
+      state.swappedFrom = new URL(saved.swappedFrom).href;
+    }
+    return state;
+  }
+
+  /**
+   * Keep the hires, the budgets, the partners of hired sites and the swap's way back in
+   * sessionStorage, for a reload of this tab (restore()).
+   */
+  static save() {
+    try {
+      sessionStorage.setItem(Hiring.STORAGE_KEY, JSON.stringify({
+        version: 1,
+        contractors: Hiring.state.contractors,
+        budgets: [...Hiring.state.budgets],
+        partners: [...Hiring.state.partners],
+        swappedFrom: Hiring.state.swappedFrom,
+      }));
+    } catch (error) {
+      // Storage can be off in a private window; this visit still works.
+    }
   }
 
   /**
@@ -336,14 +434,15 @@ export class Hiring {
    * :return: The contractor as the state keeps it.
    */
   static contractorRecord(record) {
+    const at = typeof record.interviewedAt === "string" && !Number.isNaN(Date.parse(record.interviewedAt)) ? record.interviewedAt : null;
     return {
-      name: String(record.name || new URL(record.networkUrl).pathname.split("/").pop()),
-      networkUrl: record.networkUrl,
+      name: String(record.name || new URL(record.networkUrl).pathname.split("/").pop()).slice(0, Hiring.MAX_NAME),
+      networkUrl: new URL(record.networkUrl).href,
       origin: record.origin,
-      bridgeUrl: record.bridgeUrl || null,
+      bridgeUrl: record.bridgeUrl ? new URL(record.bridgeUrl).href : null,
       tier: record.tier,
-      policyVersion: record.policyVersion || null,
-      interviewedAt: record.interviewedAt || null,
+      policyVersion: typeof record.policyVersion === "string" ? record.policyVersion.slice(0, Hiring.MAX_POLICY_VERSION) : null,
+      interviewedAt: at,
     };
   }
 
@@ -597,10 +696,11 @@ export class Hiring {
   }
 
   /**
-   * Tell the page that the hiring state changed.
+   * Tell the page that the hiring state changed, and keep it for a reload of this tab.
    */
   static changed() {
     if (typeof document !== "undefined") {
+      Hiring.save();
       document.dispatchEvent(new CustomEvent("opc:hiring", {detail: Hiring.snapshot()}));
     }
   }
@@ -668,12 +768,6 @@ export class HiringBoard {
    * Reviewer's box takes its color; trace previews are never parsed for it.
    */
   static verdicts = new Map();
-
-  /**
-   * The network URL of the Reviewer to restore with "Swap back", kept when the one-click
-   * swap to QuorumBus replaced it. Swapping back hires it on its latest interview.
-   */
-  static swappedFrom = null;
 
   /**
    * The elements each running trace span lit, by span id.
@@ -988,14 +1082,16 @@ export class HiringBoard {
   static swapQuorumBus() {
     const current = Hiring.contractor("reviewer");
     const back = current !== null && current.networkUrl === HiringBoard.QUORUMBUS;
-    const target = back ? HiringBoard.swappedFrom || Hiring.DEFAULT_HIRES.reviewer.networkUrl : HiringBoard.QUORUMBUS;
+    const target = back ? Hiring.state.swappedFrom || Hiring.DEFAULT_HIRES.reviewer.networkUrl : HiringBoard.QUORUMBUS;
     const problem = HiringBoard.hireProblem("reviewer", target);
     const result = problem ? {ok: false, reason: problem} : Hiring.hire("reviewer", HiringBoard.hireRecord("reviewer", target).record);
     if (!result.ok) {
       HiringBoard.say("reviewer", result.reason);
       return;
     }
-    HiringBoard.swappedFrom = back ? null : current && current.networkUrl;
+    // The network URL of the Reviewer that "Swap back" restores, on its latest interview.
+    Hiring.state.swappedFrom = back ? null : current && current.networkUrl;
+    Hiring.save();
     HiringBoard.say("reviewer", back
       ? `Swapped back to ${result.contractor.name} (${result.contractor.tier}, interviewed ${HiringBoard.time(result.contractor.interviewedAt)}). ${result.note}`.trim()
       : `Swapped to QuorumBus. ${result.note}`);
@@ -1394,7 +1490,7 @@ export class HiringBoard {
       () => HiringBoard.fireFromBoard(position.key)));
     if (position.key === "reviewer") {
       const onQuorum = contractor.networkUrl === HiringBoard.QUORUMBUS;
-      const backUrl = HiringBoard.swappedFrom || Hiring.DEFAULT_HIRES.reviewer.networkUrl;
+      const backUrl = Hiring.state.swappedFrom || Hiring.DEFAULT_HIRES.reviewer.networkUrl;
       const backRecord = HiringBoard.hireRecord("reviewer", backUrl);
       const back = backRecord ? backRecord.record.name : new URL(backUrl).host;
       const swap = App.button(onQuorum ? `Swap back to ${back}` : "Swap to QuorumBus (does not implement opc-release-review/1)",
@@ -1435,7 +1531,7 @@ export class HiringBoard {
       who.append(el("span", "Not interviewed", "tier-badge none"));
     }
     row.append(who);
-    const source = {default: "Listed", pasted: "Pasted", recruiter: "Found by the Recruiter"}[candidate.source] || candidate.source;
+    const source = {default: "Listed", pasted: "Pasted", recruiter: "Found by the Recruiter", restored: "Hired before you reloaded"}[candidate.source] || candidate.source;
     const when = found ? ` · interviewed ${HiringBoard.time(found.record.interviewedAt)}${found.live ? "" : " (recorded)"}` : "";
     row.append(el("p", `${source}${when}`, "org-meta"));
     if (result) {
