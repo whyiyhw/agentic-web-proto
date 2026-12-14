@@ -9,7 +9,10 @@
  *    这个端点只做 publisher_funded 默认推理：runtime 对 publisher_funded 路由永不发送访客 key
  *    （engine.js isPublisherFundedRouter），访客带 key 时会改走 byok_router。设为 true 时改为
  *    原样透传、绝不替换成站点 key（规范 §4 BYOK 转发条款）。
- *  - CORS / OPTIONS 预检 / GET /health / OpenAI 形状错误 JSON / 413 / 429
+ *  - 只放行网络文件里的模型（OPC_ALLOWED_MODELS，未配置即拒绝）；max_tokens 由代理封顶（OPC_MAX_TOKENS）
+ *  - 访客会看到的拒绝（限流、到量、模型不允许、限流器不可用）回 text/plain 短句：publisher_funded
+ *    模式下 runtime 会把它原样显示在聊天里（runtime/llm.js）。开发者错误（坏 JSON 等）仍是 OpenAI 形状 JSON
+ *  - CORS / OPTIONS 预检 / GET /health / 413 / 429
  *  - SSE 流式透传（Response(upstream.body) 由 workerd 自动流式）
  *
  * 限流：每 IP 令牌桶 + 全站每日上限都放在一个全局 Durable Object（Limiter，SQLite 存储）里
@@ -64,6 +67,15 @@ function corsHeaders(request, corsWhitelist) {
   }
   return h;
 }
+
+/** 给访客看的拒绝：text/plain 短句，聊天会原样显示。 */
+function textRes(cors, status, message, extra = {}) {
+  return new Response(message, {
+    status,
+    headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store', ...cors, ...extra },
+  });
+}
+const ADD_OWN_KEY = 'To keep going now, add your own key in ⚙ AI model settings, or watch the key-free ▶ Demo Replay.';
 
 function jsonRes(cors, status, payload, extra = {}) {
   return new Response(JSON.stringify(payload), {
@@ -178,6 +190,8 @@ export default {
       dailyCap: numEnv(env.OPC_DAILY_CAP, 500),
       bodyLimit: numEnv(env.OPC_BODY_LIMIT, 1024 * 1024),
       timeoutMs: numEnv(env.OPC_UPSTREAM_TIMEOUT_MS, 300_000),
+      allowedModels: new Set(String(env.OPC_ALLOWED_MODELS || '').split(',').map((x) => x.trim()).filter(Boolean)),
+      maxTokens: numEnv(env.OPC_MAX_TOKENS, 2048),
     };
     const requestId = crypto.randomUUID();
     const cors = corsHeaders(request, cfg.corsWhitelist);
@@ -200,7 +214,8 @@ export default {
         service: 'opc-llm-proxy-worker',
         upstream: cfg.upstream,
         passthrough_auth: cfg.passthroughAuth,
-        limits: { rate_per_min: cfg.ratePerMin, daily_cap: cfg.dailyCap, body_limit_bytes: cfg.bodyLimit },
+        limits: { rate_per_min: cfg.ratePerMin, daily_cap: cfg.dailyCap, body_limit_bytes: cfg.bodyLimit, max_tokens: cfg.maxTokens },
+        allowed_models: [...cfg.allowedModels],
         usage_today: usage,
         request_id: requestId,
         limiter_scope: limiter ? 'global durable object' : 'missing (LIMITER binding not configured; all chat requests refused)',
@@ -254,26 +269,42 @@ export default {
       authHeader = `Bearer ${cfg.siteKey}`;
     }
 
+    // 只放行网络文件里的模型：站点 key 不能被拿去调别的（更贵的）模型
+    if (!cfg.allowedModels.size) {
+      console.log('opc-proxy 503 allowed-models-missing');
+      return textRes(cors, 503, `This site's free model access is not set up yet. ${ADD_OWN_KEY}`);
+    }
+    if (!cfg.allowedModels.has(String(payload.model || ''))) {
+      console.log(`opc-proxy 403 model-not-allowed ip=${ip}`);
+      return textRes(cors, 403, `This site pays only for the model its agents use (${[...cfg.allowedModels].join(', ')}). To use another model, add your own key in ⚙ AI model settings.`);
+    }
+    // max_tokens 由代理封顶（runtime 不发 max_tokens）
+    if (cfg.maxTokens > 0) {
+      payload.max_tokens = Math.min(Number(payload.max_tokens) > 0 ? Number(payload.max_tokens) : cfg.maxTokens, cfg.maxTokens);
+      if (payload.max_completion_tokens !== undefined) {
+        payload.max_completion_tokens = Math.min(Number(payload.max_completion_tokens) || cfg.maxTokens, cfg.maxTokens);
+      }
+    }
+
     // 限流：全局 DO 串行扣减。走到这里的请求都会发往上游，所以只在这里扣额度。
     const limiter = limiterStub(env);
     if (!limiter) {
       console.log('opc-proxy 503 limiter-missing');
-      return jsonRes(cors, 503, openaiError(503, 'Proxy rate limiter is not configured, so it refuses to spend the site key.', 'api_error', 'limiter_missing'));
+      return textRes(cors, 503, `This site's free model access is switched off right now. ${ADD_OWN_KEY}`);
     }
     let verdict;
     try {
       verdict = await limiter.take(ip, cfg.ratePerMin, cfg.dailyCap);
     } catch {
       console.log('opc-proxy 503 limiter-error');
-      return jsonRes(cors, 503, openaiError(503, 'Proxy rate limiter is unavailable. Retry shortly.', 'api_error', 'limiter_unavailable'), { 'retry-after': '5' });
+      return textRes(cors, 503, 'This site\'s free model access is briefly unavailable. Try again in a few seconds.', { 'retry-after': '5' });
     }
     if (!verdict.ok) {
       console.log(`opc-proxy 429 ${verdict.reason} ip=${ip}`); // 绝不打印 key / header
       const message = verdict.reason === 'daily'
-        ? `Site-wide daily request cap (${cfg.dailyCap}) reached. Resets at UTC midnight.`
-        : 'Rate limit exceeded for your address. Retry shortly.';
-      const code = verdict.reason === 'daily' ? 'daily_cap_exceeded' : 'rate_limit_exceeded';
-      return jsonRes(cors, 429, openaiError(429, message, 'rate_limit_error', code), { 'retry-after': String(verdict.retryAfter) });
+        ? `Today's free allowance on this site is used up (it resets at midnight UTC). ${ADD_OWN_KEY}`
+        : 'You are sending messages faster than this site\'s free allowance permits. Wait a minute and try again.';
+      return textRes(cors, 429, message, { 'retry-after': String(verdict.retryAfter) });
     }
 
     const wantsStream = payload.stream === true || (request.headers.get('accept') || '').includes('text/event-stream');
@@ -289,7 +320,7 @@ export default {
           authorization: authHeader,
           'x-request-id': requestId,
         },
-        body: raw,
+        body: JSON.stringify(payload),
         signal:
           cfg.timeoutMs > 0 && typeof AbortSignal.timeout === 'function'
             ? AbortSignal.timeout(cfg.timeoutMs)

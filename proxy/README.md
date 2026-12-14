@@ -9,6 +9,7 @@ agentic-web 规范（MVP Profile 0.3 §4）允许站点替访客支付 LLM 调�
 - SSE 流式与非流式均透传；CORS 预检 + 响应头
 - 限流：每 IP 令牌桶（默认 30/分钟）+ 全站每日上限（默认 500/UTC 日）+ 请求体上限 1MB（413）
 - 错误响应与 OpenAI 错误形状兼容；日志绝不打印 key
+- **worker.js 另有**（对照 agentify-website `references/bundle_and_hosting.md`「Paying for visitors' model calls」）：只放行 `OPC_ALLOWED_MODELS` 里的模型（未配置即拒绝）；`max_tokens` 由代理封顶（`OPC_MAX_TOKENS`，默认 2048）；访客会看到的拒绝（限流、到量、模型不允许、限流器不可用）回 `text/plain` 短句，publisher_funded 模式下聊天会原样显示。server.mjs 只作本地开发用，没有这三项
 
 ## env 一览
 
@@ -58,8 +59,8 @@ for i in $(seq 1 31); do curl -s -o /dev/null -w '%{http_code} ' -X POST \
 ```bash
 npx wrangler secret put OPC_PROXY_KEY   # 站点 key，本人在终端输入，不进任何文件
 npx wrangler deploy --dry-run           # 先校验打包与绑定
-npx wrangler deploy                     # 部署到 opc-llm-proxy.<子域>.workers.dev
-curl -s https://opc-llm-proxy.<子域>.workers.dev/health   # limiter_scope 应为 "global durable object"
+npx wrangler deploy                     # 部署到自定义域名 fleet-llm.whyiyhw.com（wrangler 自动建 DNS 与证书）
+curl -s https://fleet-llm.whyiyhw.com/health   # limiter_scope 应为 "global durable object"
 ```
 
 **限流在一个全局 Durable Object（`Limiter`，SQLite 存储）里串行扣减**：所有数据中心、所有 isolate 共用一份计数，每日计数持久化（实例回收、重启不清零）。只有通过校验、即将发往上游的请求才扣额度；访客 key 被拒、坏 JSON、被限流的请求都不计。没绑定 `LIMITER` 时 `/health` 返回 503 `ok:false`，聊天请求一律 503 `limiter_missing`——宁可停服，也不在没有上限的情况下花站点的钱。每 IP 令牌桶只在 DO 内存里，实例回收时最多多放一轮突发。
@@ -79,7 +80,7 @@ NO_PROXY=127.0.0.1,localhost npx wrangler dev --port 8789 --persist-to /tmp/opc-
 
 ```json
 "llm_router": {
-  "base_url": "https://<你的代理域名>/v1",
+  "base_url": "https://fleet-llm.whyiyhw.com/v1",
   "publisher_funded": true,
   "byok_router": "https://api.otari.ai/api/v1"
 }
@@ -89,4 +90,4 @@ NO_PROXY=127.0.0.1,localhost npx wrangler dev --port 8789 --persist-to /tmp/opc-
 
 - 花费上限：除代理限流外，在上游账号侧也设硬性月度上限；代理的 daily cap 是第一道闸
 - key 永不进前端、不进日志（本实现已保证）；日志只记请求元数据
-- `OPC_CORS_ORIGIN` 收紧为站点 origin（wrangler.toml 已设，站点托管定了之后核对）。注意 CORS 只挡浏览器，不挡 curl——花费的真正闸门是 DO 限流 + 上游账号上限
+- `OPC_CORS_ORIGIN` 已收紧为站点 origin `https://fleet.whyiyhw.com`（站点由 `scripts/deploy-pages.sh` 部署）。注意 CORS 只挡浏览器，不挡 curl——花费的真正闸门是 DO 限流 + 上游账号上限

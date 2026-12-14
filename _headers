@@ -1,0 +1,19 @@
+# Cloudflare Pages response headers (agentify-website references/bundle_and_hosting.md, "Static hosting").
+# Public agent artifacts are readable cross-origin; nothing else gets the CORS header.
+/agent-manifest.json
+  Access-Control-Allow-Origin: *
+/opc_fleet_console.network.json
+  Access-Control-Allow-Origin: *
+/opc_fleet_console.hocon
+  Access-Control-Allow-Origin: *
+  Content-Type: text/plain; charset=utf-8
+/links.json
+  Access-Control-Allow-Origin: *
+/agent-mcp.json
+  Access-Control-Allow-Origin: *
+/.well-known/nsdeploy.json
+  Access-Control-Allow-Origin: *
+/.well-known/nsdeploy-agent.json
+  Access-Control-Allow-Origin: *
+/runtime/sandbox-worker.js
+  Content-Security-Policy: default-src 'none'; script-src blob:; connect-src 'none'; worker-src 'none'
