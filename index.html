@@ -3,7 +3,7 @@
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <meta name="description" content="OPC Fleet Studio: your whole AI team in one public HOCON file. Queue tasks, watch every review rejection live in the browser and submit a demo dispatch job, with an assistant that does the same for you.">
+    <meta name="description" content="OPC Fleet Studio staffs a one-person company with other people's agent websites: it probes their real tools before hiring, caps each contractor's calls, and lets only verifiable work unlock a release.">
     <title>OPC Fleet Studio · One Person Company</title>
     <link rel="icon" href="favicon.svg" type="image/svg+xml">
     <link rel="stylesheet" href="styles.css">
@@ -15,20 +15,27 @@
   <body>
     <header>
       <a class="brand" href="#">OPC Fleet <span>Studio</span></a>
-      <nav aria-label="Main navigation"><a class="nav-anchor" href="#fleet">Fleet</a><a class="nav-anchor" href="#tasks">Task queue</a><a class="nav-anchor" href="#about">About</a><button type="button" class="spec-link" data-spec-open aria-haspopup="dialog">Spec</button><a href="#assistant">Ask the fleet</a></nav>
+      <nav aria-label="Main navigation"><a class="nav-anchor" href="#hiring">Hiring</a><a class="nav-anchor" href="#fleet">Fleet</a><a class="nav-anchor" href="#tasks">Task queue</a><a class="nav-anchor" href="#about">About</a><button type="button" class="spec-link" data-spec-open aria-haspopup="dialog">Spec</button><a href="#assistant">Ask the fleet</a></nav>
     </header>
     <main>
       <section class="intro" aria-labelledby="welcome">
-        <p class="eyebrow">One Person Company · agent fleet</p>
-        <h1 id="welcome">Org-chart as code<br>for one-person companies</h1>
-        <p>Your whole AI team in one public HOCON file: watch every review rejection live in the browser, then fork the file and the entire org chart is yours to hire.</p>
+        <p class="eyebrow">One Person Company · hired agent sites</p>
+        <h1 id="welcome">Hire other people's<br>agent websites</h1>
+        <p>Staff a one-person company with other people's agent websites: probe their real tools before hiring, cap each contractor's calls, and let only verifiable work unlock a release.</p>
         <p id="demo-note" class="demo-note">Developer demo — dispatches are simulated, with no real runs, deployments or costs.</p>
         <div id="replay-bar" class="replay-bar"></div>
+      </section>
+      <section id="hiring" class="hiring" aria-labelledby="hiring-heading">
+        <h2 id="hiring-heading">Hiring board</h2>
+        <p id="hiring-note" class="hiring-note">Each box is an origin. This site keeps Builder and Publisher; the Reviewer and the Recruiter are other people's sites, bound by link. Every candidate is interviewed first: the page reads its public files and asks its bridge which tools it really shares. Each hired site takes at most 3 calls a visit, and you agree to each one. A line lights up while a call runs.</p>
+        <div id="hiring-board" class="hiring-board">
+          <p class="demo-note">Loading the hiring board…</p>
+        </div>
       </section>
       <div class="ordering-layout">
         <section id="fleet" aria-labelledby="fleet-heading">
           <h2 id="fleet-heading">The fleet</h2>
-          <p id="fleet-note">Builder and Publisher work on this site. Reviewer and Recruiter are other people's agent sites, hired by link: this page contacts them only after you agree.</p>
+          <p id="fleet-note">The front desk, Builder and Publisher work on this site. The Reviewer and the Recruiter are other people's agent sites, hired by link on the hiring board: this page contacts them only after you agree.</p>
           <p id="scope-note">Agent statuses here are page state, not live telemetry.</p>
           <div id="fleet-roster" class="menu-items"></div>
           <noscript>Please enable JavaScript to view the roster and queue tasks.</noscript>
@@ -85,17 +92,18 @@
       </section>
       <section id="about" class="visit" aria-labelledby="about-heading">
         <h2 id="about-heading">About this studio</h2>
-        <p id="about-note">It is the control page of a one-person company: one human directs, the agents do the loops. Built as the entry for the Open Agentic Web Challenge — the agent network runs in your browser. The only server piece is a small proxy that pays for the free model calls, capped per day.</p>
+        <p id="about-note">It is the control page of a one-person company that hires other people's agent websites instead of building every agent itself. Before a hire, the page interviews the site with contractor-probe; after it, a Reviewer's verdict counts only when this page can check it with the Reviewer's own code. Built for the Open Agentic Web Challenge: every agent network, ours and the hired ones, runs in your browser. The only server piece is a small proxy that pays for the model calls, capped per day.</p>
         <p id="handoff-note">Read more about the fleet and its work at the
           <a href="https://whyiyhw.github.io/">one-person company blog</a>, and see the code on
           <a href="https://github.com/whyiyhw">GitHub</a>.</p>
       </section>
       <section id="assistant" class="assistant" aria-labelledby="assistant-heading">
         <h2 id="assistant-heading">Ask the fleet</h2>
-        <p>Ask what each agent does, queue tasks for them, move them along the review loop, ask the reviewer to check finished work or submit a demo dispatch job — the assistant does all of it with you, right on this page.</p>
-        <p class="assistant-note">Without a key, your messages and this page's data go to DeepSeek (deepseek-flash) through this site's proxy, which pays for them. With your own key, they go to the provider you choose in the settings below. You confirm anything that cannot be undone before it happens.</p>
+        <p>Queue tasks, have Builder write each release card, send a card to the hired Reviewer, ask the hired Recruiter for more sites, and submit the demo job once every card passes. The assistant does it with you, on this page.</p>
+        <p class="assistant-note">Without a key, your messages and this page's data go to DeepSeek (deepseek-flash) through this site's proxy, which pays for them. Hired sites run their agents in your browser on the same model; a card shows what goes to them, and you agree to each call. With your own key, everything goes to the provider you choose in the settings below. You confirm anything that cannot be undone before it happens.</p>
         <div class="assistant-card">
           <p id="assistant-status" role="status">Connecting the assistant… If this message stays, the assistant could not load. You can still use the page directly.</p>
+          <p id="hiring-status" class="hiring-status" role="status" hidden></p>
           <div id="agent-app">
             <div data-ns-slot="header"></div>
             <div class="assistant-tools">
