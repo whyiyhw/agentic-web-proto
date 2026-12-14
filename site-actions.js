@@ -286,7 +286,7 @@ class SiteActions {
   static addCandidatesAction() {
     return {
       name: "add_candidates",
-      description: "Call it only when the visitor asks, or after the hired Recruiter answered. Adds agent sites to the hiring board's candidate list, to be interviewed there. Pass only network URLs copied from the Recruiter's answer, such as https://partner.example/partner_network. The page keeps https network URLs and drops everything else. Returns the candidates added and each URL dropped with its reason, or ok false when none was usable.",
+      description: "Call it only when the visitor asks, or after the hired Recruiter answered. Adds agent sites to the hiring board's candidate list, to be interviewed there. Pass only network URLs copied from the Recruiter's answer, such as https://partner.example/partner_network. The page keeps at most 5 new https network URLs a call and drops everything else. Returns the candidates added and each URL dropped with its reason, or ok false when none was usable.",
       effect: "write",
       inputSchema: {
         type: "object",

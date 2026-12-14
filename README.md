@@ -76,7 +76,8 @@ interviewed again in the background. The Reviewer box has a one-click "Swap to Q
 
 The Recruiter searches the open agentic web. The front desk passes the network URLs from
 its answer to `add_candidates`, which keeps only valid network URLs and lists them on the
-board. Nobody is hired until the visitor interviews a candidate and presses Hire.
+board: at most 5 a call. When the list is full (20), the oldest candidate the page did not
+list itself, and that nobody holds or is interviewing, makes room. Nobody is hired until the visitor interviews a candidate and presses Hire.
 
 ### Budgets
 

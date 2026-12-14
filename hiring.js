@@ -30,7 +30,9 @@
 //                                    Record a call the page stopped in this visitor turn.
 //   Hiring.startTurn()               Clear blocked_this_turn; call it on each visitor message.
 //   Hiring.addCandidates(urls, from, position)
-//                                    Keep the valid network URLs as candidates.
+//                                    Keep the valid network URLs as candidates, at most
+//                                    MAX_NEW_CANDIDATES a call; a full list lets the
+//                                    oldest one nobody listed, holds or interviews go.
 //   Hiring.recordInterview(url, position, tier, at)
 //                                    Note a candidate's latest interview.
 //   Hiring.networkUrlProblem(url)    "" for a network URL another site can call, else why not.
@@ -98,6 +100,11 @@ export class Hiring {
    * The most candidates the list keeps, so a long search answer cannot flood the board.
    */
   static MAX_CANDIDATES = 20;
+
+  /**
+   * The most candidates one call adds, so two Recruiter answers cannot fill the list.
+   */
+  static MAX_NEW_CANDIDATES = 5;
 
   /**
    * The tiers an interview gives (contractor-probe.js).
@@ -449,19 +456,27 @@ export class Hiring {
 
   /**
    * Keep the network URLs as candidates waiting for an interview, and drop everything
-   * else: other text, this site itself, and URLs already listed.
+   * else: other text, this site itself, URLs already listed, and any beyond
+   * MAX_NEW_CANDIDATES in one call. When the list is full, the oldest candidate that the
+   * page did not list itself, that holds no position and that is not being interviewed
+   * makes room; with none such, the new one is dropped.
    *
    * :param urls: The texts to check, such as the network URLs in a Recruiter's answer.
    * :param source: Where they came from: "recruiter", or "pasted" from the board.
    * :param position: The position they are listed for, or null for any position.
-   * :return: {added, dropped}: the candidates added, and {url, reason} for each text
-   *   dropped.
+   * :return: {added, dropped, removed}: the candidates added, {url, reason} for each text
+   *   dropped, and the network URLs that made room.
    */
   static addCandidates(urls, source, position = null) {
     const added = [];
     const dropped = [];
+    const removed = [];
     const own = typeof location === "undefined" ? "" : location.origin;
     for (const text of urls) {
+      if (added.length >= Hiring.MAX_NEW_CANDIDATES) {
+        dropped.push({url: String(text), reason: `Only ${Hiring.MAX_NEW_CANDIDATES} new candidates are taken at a time.`});
+        continue;
+      }
       const problem = Hiring.networkUrlProblem(text);
       if (problem) {
         dropped.push({url: String(text), reason: problem});
@@ -472,8 +487,8 @@ export class Hiring {
         dropped.push({url: url.href, reason: "That is this site."});
       } else if (Hiring.state.candidates.some((item) => item.networkUrl === url.href)) {
         dropped.push({url: url.href, reason: "Already on the candidate list."});
-      } else if (Hiring.state.candidates.length >= Hiring.MAX_CANDIDATES) {
-        dropped.push({url: url.href, reason: `The list is full (${Hiring.MAX_CANDIDATES}).`});
+      } else if (Hiring.state.candidates.length >= Hiring.MAX_CANDIDATES && !Hiring.makeRoom(removed)) {
+        dropped.push({url: url.href, reason: `The list is full (${Hiring.MAX_CANDIDATES}) of candidates that are listed by this page, hired or being interviewed.`});
       } else {
         const candidate = {
           networkUrl: url.href,
@@ -490,10 +505,30 @@ export class Hiring {
         added.push({...candidate});
       }
     }
-    if (added.length) {
+    if (added.length || removed.length) {
       Hiring.changed();
     }
-    return {added: added, dropped: dropped};
+    return {added: added, dropped: dropped, removed: removed};
+  }
+
+  /**
+   * Take the oldest candidate off a full list, for addCandidates(): one that this page
+   * did not list itself, that holds no position and that is not being interviewed.
+   *
+   * :param removed: The list to add the removed network URL to.
+   * :return: True when a candidate made room.
+   */
+  static makeRoom(removed) {
+    const held = Object.values(Hiring.state.contractors).filter(Boolean).map((item) => item.networkUrl);
+    const busy = [...HiringBoard.pending.keys()].map((key) => key.slice(key.indexOf("::") + 2));
+    const index = Hiring.state.candidates.findIndex((item) => item.source !== "default"
+      && !held.includes(item.networkUrl) && !busy.includes(item.networkUrl));
+    if (index < 0) {
+      return false;
+    }
+    removed.push(Hiring.state.candidates[index].networkUrl);
+    Hiring.state.candidates.splice(index, 1);
+    return true;
   }
 
   /**
@@ -628,8 +663,8 @@ export class HiringBoard {
   static verdicts = new Map();
 
   /**
-   * The Reviewer to restore with "Swap back", kept when the one-click swap to QuorumBus
-   * replaced it.
+   * The network URL of the Reviewer to restore with "Swap back", kept when the one-click
+   * swap to QuorumBus replaced it. Swapping back hires it on its latest interview.
    */
   static swappedFrom = null;
 
@@ -766,11 +801,17 @@ export class HiringBoard {
    * one line (queue); asking again for one that is waiting or running joins it.
    *
    * :param position: A key of Hiring.POSITIONS.
-   * :param networkUrl: The candidate's network URL.
+   * :param networkUrl: The candidate's network URL. Its canonical form (url.href) names
+   *   the interview, as it names the candidate on the list.
    * :return: A promise of {report, record}: the probe's report, and the record
    *   Hiring.hire() takes.
    */
   static interview(position, networkUrl) {
+    try {
+      networkUrl = new URL(networkUrl).href;
+    } catch (error) {
+      // Not a URL: the probe says so in its report.
+    }
     const key = `${position}::${networkUrl}`;
     if (HiringBoard.pending.has(key)) {
       return HiringBoard.pending.get(key);
@@ -930,24 +971,27 @@ export class HiringBoard {
   }
 
   /**
-   * The Reviewer box's one-click switch: hire QuorumBus, an advisory Reviewer, so the
-   * dispatch gate locks; or, when it holds the position, swap back to the Reviewer it
-   * replaced (the Review Desk by default).
+   * The Reviewer box's one-click switch: hire QuorumBus, which does not implement the
+   * Reviewer contract, so the dispatch gate locks; or, when it holds the position, swap
+   * back to the Reviewer it replaced (the Review Desk by default). Both go through
+   * hireProblem() and hireRecord(), like any hire from the board, so swapping back uses
+   * the latest interview in this visit: a Reviewer that a new interview graded advisory
+   * or unreachable does not come back qualified.
    */
   static swapQuorumBus() {
     const current = Hiring.contractor("reviewer");
-    if (current !== null && current.networkUrl === HiringBoard.QUORUMBUS) {
-      const back = HiringBoard.swappedFrom
-        || (HiringBoard.hireRecord("reviewer", Hiring.DEFAULT_HIRES.reviewer.networkUrl) || {}).record
-        || Hiring.DEFAULT_HIRES.reviewer;
-      const result = Hiring.hire("reviewer", back);
-      HiringBoard.swappedFrom = null;
-      HiringBoard.say("reviewer", result.ok ? `Swapped back to ${result.contractor.name}.` : result.reason);
+    const back = current !== null && current.networkUrl === HiringBoard.QUORUMBUS;
+    const target = back ? HiringBoard.swappedFrom || Hiring.DEFAULT_HIRES.reviewer.networkUrl : HiringBoard.QUORUMBUS;
+    const problem = HiringBoard.hireProblem("reviewer", target);
+    const result = problem ? {ok: false, reason: problem} : Hiring.hire("reviewer", HiringBoard.hireRecord("reviewer", target).record);
+    if (!result.ok) {
+      HiringBoard.say("reviewer", result.reason);
       return;
     }
-    HiringBoard.swappedFrom = current;
-    const result = Hiring.hire("reviewer", HiringBoard.hireRecord("reviewer", HiringBoard.QUORUMBUS).record);
-    HiringBoard.say("reviewer", result.ok ? `Swapped to QuorumBus. ${result.note}` : result.reason);
+    HiringBoard.swappedFrom = back ? null : current && current.networkUrl;
+    HiringBoard.say("reviewer", back
+      ? `Swapped back to ${result.contractor.name} (${result.contractor.tier}, interviewed ${HiringBoard.time(result.contractor.interviewedAt)}). ${result.note}`.trim()
+      : `Swapped to QuorumBus. ${result.note}`);
   }
 
   /**
@@ -961,7 +1005,13 @@ export class HiringBoard {
     const form = event.currentTarget;
     const field = form.querySelector("input");
     const message = form.querySelector(".org-paste-msg");
-    const text = field.value.trim();
+    let text = field.value.trim();
+    try {
+      // The list and the interview both use the canonical form, such as a lower-case host.
+      text = new URL(text).href;
+    } catch (error) {
+      // addCandidates() says why it is not a network URL.
+    }
     const listed = Hiring.state.candidates.find((item) => item.networkUrl === text);
     if (!listed) {
       const added = Hiring.addCandidates([text], "pasted", position);
@@ -1337,7 +1387,9 @@ export class HiringBoard {
       () => HiringBoard.fireFromBoard(position.key)));
     if (position.key === "reviewer") {
       const onQuorum = contractor.networkUrl === HiringBoard.QUORUMBUS;
-      const back = HiringBoard.swappedFrom ? HiringBoard.swappedFrom.name : Hiring.DEFAULT_HIRES.reviewer.name;
+      const backUrl = HiringBoard.swappedFrom || Hiring.DEFAULT_HIRES.reviewer.networkUrl;
+      const backRecord = HiringBoard.hireRecord("reviewer", backUrl);
+      const back = backRecord ? backRecord.record.name : new URL(backUrl).host;
       const swap = App.button(onQuorum ? `Swap back to ${back}` : "Swap to QuorumBus (does not implement opc-release-review/1)",
         onQuorum ? `Swap the Reviewer back to ${back}` : "Swap the Reviewer to QuorumBus, which does not implement opc-release-review/1, to see the dispatch lock",
         HiringBoard.swapQuorumBus);
