@@ -2,7 +2,7 @@
 // card, the demo job form and the dispatch receipt. The page's own buttons and form, and
 // the assistant (site-actions.js and site.js), call the same methods on App.page, so both
 // follow one set of rules.
-import { Hiring } from "./hiring.js";
+import { Hiring, HiringBoard } from "./hiring.js";
 
 // The verdicts this page got by calling the current Reviewer's bridge itself, by task id:
 // {card, verdict, cardSha256, localSha256, policyVersion, reviewerOrigin}. Only
@@ -125,6 +125,14 @@ export class App {
    * handshake and again for the answer.
    */
   static VERIFY_TIMEOUT_MS = 8000;
+
+  /**
+   * The most findings of one verdict the page keeps and shows, and the most characters
+   * of each finding's text. A Reviewer's answer is another site's data; these bounds
+   * keep a long one from flooding the queue, the chat or the receipt.
+   */
+  static MAX_FINDINGS = 10;
+  static MAX_FINDING_TEXT = 200;
 
   /**
    * The task priorities the form offers.
@@ -319,13 +327,43 @@ export class App {
     this.form.addEventListener("submit", this.onSubmit.bind(this));
     this.jobForm.addEventListener("submit", this.onJobSubmit.bind(this));
     this.jobNameField.addEventListener("input", this.clearMessage.bind(this));
-    // Hiring or replacing the Reviewer changes what the dispatch gate accepts, and the
-    // roster names who holds each hired position.
-    document.addEventListener("opc:hiring", this.renderQueue.bind(this));
+    // Hiring, replacing or regrading the Reviewer changes what the dispatch gate accepts,
+    // and the roster names who holds each hired position. A budget change alone leaves
+    // the queue as it is, so a card being typed keeps its focus.
+    this.reviewerKey = App.reviewerKey(Hiring.contractor("reviewer"));
+    document.addEventListener("opc:hiring", this.onHiring.bind(this));
     document.addEventListener("opc:hiring", this.renderRoster.bind(this));
     this.renderRoster();
     this.renderPresets();
     this.renderQueue();
+  }
+
+  /**
+   * Redraw the queue when a change of the hiring state touches the dispatch gate: who
+   * the Reviewer is, its tier, its bridge or its rules version.
+   *
+   * :param event: The "opc:hiring" event, with the hiring snapshot as detail.
+   */
+  onHiring(event) {
+    const position = event.detail.positions.find((item) => item.key === "reviewer");
+    const key = App.reviewerKey(position ? position.contractor : null);
+    if (key !== this.reviewerKey) {
+      this.reviewerKey = key;
+      this.renderQueue();
+    }
+  }
+
+  /**
+   * Name what the dispatch gate reads of the Reviewer, to tell when it changed.
+   *
+   * :param contractor: The Reviewer, or null.
+   * :return: A string that changes only with those fields.
+   */
+  static reviewerKey(contractor) {
+    if (contractor === null) {
+      return "vacant";
+    }
+    return JSON.stringify([contractor.networkUrl, contractor.origin, contractor.tier, contractor.bridgeUrl, contractor.policyVersion]);
   }
 
   /**
@@ -679,6 +717,13 @@ export class App {
    * the task done; a send-back puts it back to running with the findings. Verifying calls
    * no model and uses none of the Reviewer's budget.
    *
+   * An interview of the Reviewer that is running (such as the one on load) is waited
+   * for first, so a recorded grade never stands in for a fresh one. The answer counts
+   * only for the card and the Reviewer it was asked about: if either changed while the
+   * page waited, it is dropped. An answer under rules other than those the Reviewer was
+   * hired on makes the page interview the Reviewer again, so the gate compares the
+   * verdict with the rules the Reviewer gives now.
+   *
    * :param taskId: The task id.
    * :param signal: An AbortSignal that ends the wait, such as the action's, or undefined.
    * :return: A promise of {ok: true, task, review, dispatch, queue};
@@ -692,7 +737,12 @@ export class App {
     if (!task.card) {
       return App.refusal(`${task.id} has no release card yet. Have Builder save one first.`, "card");
     }
-    const reviewer = Hiring.contractor("reviewer");
+    let reviewer = Hiring.contractor("reviewer");
+    const interviewing = reviewer && HiringBoard.pending.get(`reviewer::${reviewer.networkUrl}`);
+    if (interviewing) {
+      await interviewing.catch(() => null);
+      reviewer = Hiring.contractor("reviewer");
+    }
     if (reviewer === null) {
       return App.refusal("No Reviewer is hired. Hire one on the hiring board first.", "reviewer");
     }
@@ -729,6 +779,14 @@ export class App {
       } catch (error) {
         return App.refusal(`Could not get a verdict from ${reviewer.origin}: ${error.message} The review is unchanged.`, "reviewer");
       }
+      // The card or the Reviewer may have changed while the page waited for the answer.
+      if (this.tasks.get(task.id) !== task || task.card !== card) {
+        return App.refusal(`${task.id}'s card changed while the Reviewer was answering, so that verdict was not kept. Verify the new card.`, "card");
+      }
+      const answering = Hiring.contractor("reviewer");
+      if (answering === null || answering.origin !== reviewer.origin) {
+        return App.refusal("The Reviewer changed while it was answering, so that verdict was not kept. Verify again with the new one.", "reviewer");
+      }
       const valid = answer !== null && typeof answer === "object"
         && answer.contract === Hiring.POSITIONS.reviewer.contract
         && (answer.verdict === "pass" || answer.verdict === "send_back")
@@ -739,13 +797,17 @@ export class App {
         return App.refusal(`${reviewer.origin} did not answer in the ${Hiring.POSITIONS.reviewer.contract} format. The review is unchanged.`, "reviewer");
       }
       const findings = [];
-      for (const finding of answer.findings) {
+      for (const finding of answer.findings.slice(0, App.MAX_FINDINGS)) {
         findings.push({
-          id: String(finding && finding.id),
-          field: String(finding && finding.field),
-          message: String(finding && finding.message),
+          id: String(finding && finding.id).slice(0, 40),
+          field: String(finding && finding.field).slice(0, 40),
+          message: String(finding && finding.message).slice(0, App.MAX_FINDING_TEXT),
         });
       }
+      if (answer.findings.length > App.MAX_FINDINGS) {
+        findings.push({id: "…", field: "card", message: `${answer.findings.length - App.MAX_FINDINGS} more findings not shown.`});
+      }
+      const policyVersion = answer.policy_version.slice(0, Hiring.MAX_POLICY_VERSION);
       // Hash the card that was sent here again, rather than trust a field on the task.
       const { ReleaseReviewContract } = await import("./contractor-probe.js");
       directReviews.set(task.id, {
@@ -753,14 +815,14 @@ export class App {
         verdict: answer.verdict,
         cardSha256: answer.card_sha256,
         localSha256: await ReleaseReviewContract.sha256(card),
-        policyVersion: answer.policy_version,
+        policyVersion: policyVersion,
         reviewerOrigin: reviewer.origin,
       });
       task.review = {
         verdict: answer.verdict,
         findings: findings,
-        card_sha256: answer.card_sha256,
-        policy_version: answer.policy_version,
+        card_sha256: answer.card_sha256.slice(0, 64),
+        policy_version: policyVersion,
         reviewer_origin: reviewer.origin,
         verified_at: App.now().toISOString(),
       };
@@ -777,9 +839,20 @@ export class App {
       document.dispatchEvent(new CustomEvent("opc:review", {
         detail: {taskId: task.id, verdict: answer.verdict, reviewerOrigin: reviewer.origin},
       }));
-      document.querySelector("#queue-status").textContent = answer.verdict === "pass"
+      let status = answer.verdict === "pass"
         ? `${reviewer.origin} passed the card for ${task.id}.`
         : `${reviewer.origin} sent the card for ${task.id} back.`;
+      if (policyVersion !== answering.policyVersion) {
+        // The Reviewer publishes new rules. Only a new interview moves the rules version
+        // the gate compares with; its work samples check the new rules too.
+        await HiringBoard.interview("reviewer", answering.networkUrl);
+        const now = Hiring.contractor("reviewer");
+        status += now !== null && now.origin === reviewer.origin
+          ? ` It answered under rules ${policyVersion}, not ${answering.policyVersion}, so the page interviewed it again: ${now.tier}, rules ${now.policyVersion || "none"}.`
+          : ` It answered under rules ${policyVersion}, not ${answering.policyVersion}; the page interviewed it again.`;
+        this.renderQueue();
+      }
+      document.querySelector("#queue-status").textContent = status;
       return {
         ok: true,
         task: JSON.parse(JSON.stringify(task)),

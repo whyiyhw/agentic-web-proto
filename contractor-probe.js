@@ -710,7 +710,7 @@ export class ContractorProbe {
         const problem = await sample.check(result);
         let shown = "answer holds";
         if (result && typeof result === "object" && "verdict" in result) {
-          shown = `verdict ${result.verdict}, card_sha256 ${String(result.card_sha256).slice(0, 12)}…, policy ${result.policy_version}`;
+          shown = `verdict ${String(result.verdict).slice(0, 20)}, card_sha256 ${String(result.card_sha256).slice(0, 12)}…, policy ${String(result.policy_version).slice(0, 64)}`;
         } else if (result && Array.isArray(result.results)) {
           shown = `${result.results.length} result(s), first ${result.results[0] ? result.results[0].networkUrl : "none"}`;
         }

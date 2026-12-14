@@ -107,6 +107,13 @@ export class Hiring {
   static MAX_NEW_CANDIDATES = 5;
 
   /**
+   * The most characters of a Reviewer's rules version the page keeps, from its interview
+   * and from each verdict alike, so the two still compare and a long one cannot flood
+   * the board, the queue or the receipt.
+   */
+  static MAX_POLICY_VERSION = 64;
+
+  /**
    * The tiers an interview gives (contractor-probe.js).
    */
   static TIERS = ["qualified", "advisory", "unreachable"];
@@ -891,7 +898,7 @@ export class HiringBoard {
       client.request = async (kind, payload) => {
         const value = await request(kind, payload);
         if (kind === "execute" && value && typeof value.policy_version === "string") {
-          seen.policyVersion = value.policy_version;
+          seen.policyVersion = value.policy_version.slice(0, Hiring.MAX_POLICY_VERSION);
         }
         return value;
       };
