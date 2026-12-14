@@ -1,5 +1,5 @@
 {
-  "brand": "OPC Fleet Console",
+  "brand": "OPC Fleet Studio",
   "networks": [
     {
       "name": "opc_fleet_console",
@@ -28,7 +28,7 @@
   "peer_policy": {
     "mode": "closed",
     "deny_origins": [],
-    "note": "This console calls no partner sites: everything runs on this page."
+    "note": "This studio calls no partner sites: everything runs on this page."
   },
   "agent_mcp": {
     "protocol": "nsdeploy-agent-mcp/v1",

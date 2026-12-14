@@ -1,4 +1,4 @@
-// Registers OPC Fleet Console's operations with the agent runtime.
+// Registers OPC Fleet Studio's operations with the agent runtime.
 // agent-manifest.json loads this module through "actions.module". Only the names in
 // "actions.agentTools" become model tools, called website_<name>.
 //
@@ -8,7 +8,7 @@
 import { App } from "./script.js";
 
 /**
- * Describes the fleet console's operations as actions the agents can call.
+ * Describes the fleet studio's operations as actions the agents can call.
  *
  * The runtime checks arguments against inputSchema before execute runs, and asks the
  * visitor to confirm "irreversible" actions first. Operations refuse bad input by

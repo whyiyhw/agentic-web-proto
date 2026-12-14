@@ -1,9 +1,9 @@
-// OPC Fleet Console's page: the agent roster, the task queue, the demo job form and the
+// OPC Fleet Studio's page: the agent roster, the task queue, the demo job form and the
 // dispatch receipt. The page's own buttons and form, and the assistant (site-actions.js
 // and site.js), call the same methods on App.page, so both follow one set of rules.
 
 /**
- * Runs the OPC Fleet Console page and keeps its state in page memory.
+ * Runs the OPC Fleet Studio page and keeps its state in page memory.
  *
  * One instance, App.page, exists per page. Its operations check their whole input
  * first, refuse by returning {ok: false, reason, field} and change nothing then. Focus

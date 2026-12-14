@@ -1,4 +1,4 @@
-# OPC Fleet Console · agentic-web 最小合规原型
+# OPC Fleet Studio · agentic-web 最小合规原型
 
 一人公司（OPC）的 agent 舰队控制台：排队任务 → 推进状态 → 提交演示派工，全程在**访客浏览器里**由 agent 网络完成，无后端。这是 [Cognizant Open Agentic Web Challenge](https://cognizant-agenticweb.devpost.com/) 的参赛原型与测试田。
 

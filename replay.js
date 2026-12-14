@@ -3,7 +3,10 @@
 // runtime itself stays untouched), so a visitor without an API key can watch the full
 // delivery loop run: queue → start → review → send-back with feedback → fix → done →
 // dispatch receipt. Every change still goes through the page's real actions, and the
-// demo job still shows its confirmation.
+// irreversible dispatch waits for a person: at the demo job the replay pauses on the
+// page's standard confirmation dialog until the visitor confirms or declines. The
+// "Auto-confirm dispatch" checkbox in the replay bar opts out of that pause for
+// unattended demos — off by default, so a human still presses confirm.
 //
 // Turn it on with the ▶ Demo Replay button in the intro, or with ?replay=1 in the
 // address, which also starts the default run. The one-click presets (script.js) queue
@@ -67,6 +70,13 @@ export class DemoReplay {
   static originalReview = null;
 
   /**
+   * Whether the dispatch dialog's confirm button is pressed automatically, for
+   * unattended demos. Off by default: the replay then pauses at the dispatch until
+   * the visitor answers the same dialog the assistant path shows.
+   */
+  static autoConfirmEnabled = false;
+
+  /**
    * The page state the script reads and keeps fresh from tool results: queue version,
    * task lines, the job receipt, the metrics, and the task the walk follows.
    */
@@ -108,7 +118,8 @@ export class DemoReplay {
   }
 
   /**
-   * Fill the replay bar in the intro with its button and hint.
+   * Fill the replay bar in the intro with its button, the auto-confirm checkbox and
+   * the hint.
    */
   static renderBar() {
     const bar = document.querySelector("#replay-bar");
@@ -119,9 +130,28 @@ export class DemoReplay {
       DemoReplay.onToggle);
     button.id = "demo-replay-toggle";
     const hint = App.element("span",
-      "Judges' zero-key tour: a scripted model walks a task through the review loop and dispatches it. No key, nothing sent to a provider.",
+      "Judges' zero-key tour: a scripted model walks a task through the review loop, then pauses at the dispatch for your own confirmation. No key, nothing sent to a provider.",
       "replay-hint");
-    bar.append(button, hint);
+    bar.append(button, DemoReplay.autoConfirmToggle(), hint);
+  }
+
+  /**
+   * The replay bar's "Auto-confirm dispatch" checkbox, off by default. Ticking it lets
+   * a scripted run press the dispatch confirmation itself, for unattended demos;
+   * unticked, a person confirms or declines every dispatch.
+   *
+   * :return: The label element holding the checkbox.
+   */
+  static autoConfirmToggle() {
+    const label = App.element("label", undefined, "replay-auto");
+    const box = document.createElement("input");
+    box.type = "checkbox";
+    box.id = "replay-auto-confirm";
+    box.addEventListener("change", () => {
+      DemoReplay.autoConfirmEnabled = box.checked;
+    });
+    label.append(box, document.createTextNode("Auto-confirm dispatch (unattended demos)"));
+    return label;
   }
 
   /**
@@ -152,7 +182,8 @@ export class DemoReplay {
   }
 
   /**
-   * Turn Replay on: stand in for the model, auto-answer the demo job's confirmation,
+   * Turn Replay on: stand in for the model, keep the demo job's confirmation dialog
+   * open for the visitor (pressed automatically only when Auto-confirm is ticked),
    * and say so on the page.
    */
   static async turnOn() {
@@ -235,9 +266,10 @@ export class DemoReplay {
   }
 
   /**
-   * Answer the demo job's confirmation while Replay is on: the page's own dialog
-   * opens as usual, and this presses its confirm button after a short look, so the
-   * run needs no clicks. Nothing here runs when Replay is off.
+   * Sit in on the demo job's confirmation while Replay is on: the page's own dialog
+   * opens as usual and the replay pauses there for the visitor's answer. When the
+   * Auto-confirm checkbox is ticked, this presses the confirm button after a short
+   * look, so an unattended run needs no clicks. Nothing here runs when Replay is off.
    */
   static patchConfirm() {
     if (DemoReplay.originalReview) {
@@ -254,9 +286,13 @@ export class DemoReplay {
 
   /**
    * Watch for the page's confirmation dialog and press its confirm button once, a
-   * moment after it opens.
+   * moment after it opens. Only when Auto-confirm is ticked: otherwise the dialog
+   * stays open and the replay waits for the visitor to confirm or decline.
    */
   static autoConfirm() {
+    if (!DemoReplay.autoConfirmEnabled) {
+      return;
+    }
     const startedAt = Date.now();
     const watch = setInterval(() => {
       const dialog = document.querySelector("dialog.assistant-review[open]");
@@ -291,7 +327,7 @@ export class DemoReplay {
     }
     const status = document.querySelector("#assistant-status");
     if (status) {
-      status.textContent = "Demo Replay is on: model replies come from a fixed script, no key used. The page still runs every action for real. Turn Replay off to use your own model.";
+      status.textContent = "Demo Replay is on: model replies come from a fixed script, no key used. The page still runs every action for real, and the demo dispatch waits for your confirmation. Turn Replay off to use your own model.";
     }
     const badge = document.querySelector("#agent-app .ns-llmbadge");
     if (badge) {
@@ -462,6 +498,7 @@ export class DemoReplay {
       job: null,
       metrics: null,
       hero: null,
+      declined: false,
       lastResult: {},
     };
   }
@@ -561,6 +598,8 @@ export class DemoReplay {
     }
     if (state.job) {
       lines.push(`Demo job ${state.job.jobId} "${state.job.name}" dispatched ${state.job.tasks.length} ${state.job.tasks.length === 1 ? "task" : "tasks"}. ${state.job.plan}`);
+    } else if (state.declined) {
+      lines.push(`The demo job "${plan.jobName}" was not dispatched: the confirmation was declined, so nothing ran and the queue stays as it is.`);
     } else {
       lines.push(`The demo job "${plan.jobName}" was not dispatched: the site refused it. The reason is in the tool result above.`);
     }
@@ -568,7 +607,7 @@ export class DemoReplay {
       const counts = Object.entries(state.metrics.byStatus).map(([status, count]) => `${status} ${count}`).join(" · ");
       lines.push(`Metrics just before the dispatch — ${counts}, sent back ${state.metrics.rejections}.`);
     }
-    lines.push("(Scripted demo replay: model replies came from a fixed script. Every change went through the page's real actions, and the dispatch still showed its confirmation.)");
+    lines.push("(Scripted demo replay: model replies came from a fixed script. Every change went through the page's real actions, and the dispatch went through its confirmation dialog.)");
     return lines.join("\n");
   }
 
@@ -685,6 +724,11 @@ export class DemoReplay {
         reply = JSON.parse(message.content);
       } catch {
         continue;
+      }
+      // A declined dispatch is the visitor's answer, not a failure: remember it, so the
+      // closing message can say the queue was left as it was.
+      if (reply?.status === "cancelled" && String(reply.action || "").endsWith("submit_demo_job")) {
+        DemoReplay.state.declined = true;
       }
       const result = reply?.status === "succeeded" ? reply.result : null;
       if (!result || typeof result !== "object") {

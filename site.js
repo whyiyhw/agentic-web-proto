@@ -26,7 +26,7 @@ export class AssistantMount {
   static DIALOGS = {
     "submit_demo_job": {
       title: "Dispatch this demo job?",
-      sentence: "We will submit this demo job for the tasks below. It is simulated: nothing is run, deployed or billed, and the queue clears into the receipt.",
+      sentence: "We will submit this demo job for the tasks below. It changes this page's local demo state only: nothing is run, deployed or billed, and there are no real side effects. The queue clears into the receipt.",
       confirm: "Submit the demo job",
       decline: "Don't dispatch",
     },

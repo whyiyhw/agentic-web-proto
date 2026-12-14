@@ -310,6 +310,24 @@ button:disabled {
   background: var(--ok-bg);
 }
 .replay-hint { flex: 1 1 260px; font-size: .9rem; color: var(--muted); }
+/* The replay bar's auto-confirm switch: a plain inline checkbox, not a form field row. */
+.replay-auto {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  font-size: .9rem;
+  font-weight: 400;
+  color: var(--muted);
+}
+.replay-auto input {
+  width: auto;
+  margin: 0;
+  padding: 0;
+  border: none;
+  background: none;
+  accent-color: var(--brand);
+}
 .total { padding: 14px 0 4px; font-weight: 800; }
 .total strong { font-family: var(--display); font-size: 1.5rem; font-weight: 600; }
 label { display: block; margin: 16px 0 6px; font-weight: 700; }
