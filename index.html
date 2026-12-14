@@ -9,12 +9,13 @@
     <link rel="stylesheet" href="styles.css">
     <script type="module" src="script.js"></script>
     <script type="module" src="site.js"></script>
+    <script type="module" src="inspector.js"></script>
     <script type="module" src="replay.js"></script>
   </head>
   <body>
     <header>
       <a class="brand" href="#">OPC Fleet <span>Studio</span></a>
-      <nav aria-label="Main navigation"><a href="#fleet">Fleet</a><a href="#tasks">Task queue</a><a href="#about">About</a><a href="#assistant">Ask the fleet</a></nav>
+      <nav aria-label="Main navigation"><a href="#fleet">Fleet</a><a href="#tasks">Task queue</a><a href="#about">About</a><button type="button" class="spec-link" data-spec-open>Spec</button><a href="#assistant">Ask the fleet</a></nav>
     </header>
     <main>
       <section class="intro" aria-labelledby="welcome">
@@ -103,6 +104,36 @@
         </div>
       </section>
     </main>
-    <footer>OPC Fleet Studio · one person, one fleet · A simple example for the Open Agentic Web</footer>
+    <footer>
+      <p>OPC Fleet Studio · one person, one fleet · A simple example for the Open Agentic Web</p>
+      <p class="spec-footer-note">This site is a conformant agentic-web site — <button type="button" class="spec-link" data-spec-open>inspect its contract</button>.</p>
+    </footer>
+    <div id="spec-overlay" class="spec-overlay" hidden></div>
+    <aside id="spec-drawer" class="spec-drawer" role="dialog" aria-modal="true" aria-labelledby="spec-drawer-title" hidden>
+      <div class="spec-head">
+        <h2 id="spec-drawer-title" tabindex="-1">Spec Inspector</h2>
+        <button type="button" class="spec-close" data-spec-close>Close</button>
+      </div>
+      <div class="spec-body">
+        <p class="spec-conformant">This site declares itself conformant with
+          <a href="https://github.com/cognizant-ai-labs/agentic-web" target="_blank" rel="noopener noreferrer">agentic-web MVP Profile 0.3</a>.</p>
+        <section class="spec-file" aria-labelledby="spec-manifest-title">
+          <h3 id="spec-manifest-title">agent-manifest.json</h3>
+          <p>The site's self-declaration: which agent network it publishes, which model powers it and which peers it allows. Judges read this first to see what the site promises to any agent that arrives.</p>
+          <pre data-spec-file="agent-manifest.json">Loading…</pre>
+        </section>
+        <section class="spec-file" aria-labelledby="spec-network-title">
+          <h3 id="spec-network-title">opc_fleet_console.network.json</h3>
+          <p>The compiled agent network this page actually boots: every agent's instructions, tools and partner rules, built from the public HOCON file. This is the behavior contract, word for word.</p>
+          <pre data-spec-file="opc_fleet_console.network.json">Loading…</pre>
+        </section>
+        <section class="spec-file" aria-labelledby="spec-links-title">
+          <h3 id="spec-links-title">links.json + .well-known/nsdeploy.json</h3>
+          <p>How other agent sites find and link to this one: the published network aliases and the deployment record under .well-known. Together they show this site can be called by agents, not just visited by people.</p>
+          <pre data-spec-file="links.json">Loading…</pre>
+          <pre data-spec-file=".well-known/nsdeploy.json">Loading…</pre>
+        </section>
+      </div>
+    </aside>
   </body>
 </html>
