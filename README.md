@@ -211,6 +211,16 @@ fire the site in a position. The risk the warning names is closed in `site.js`:
 `scripts/contract-check.mjs` lists this warning as **known**, with the reason, and does not
 fail on it. With `--build`, it fails on any other build warning.
 
+### Known trade-offs
+
+- **Budgets and verdicts go by host.** The runtime names a partner by its host on consent
+  cards and in its trace, and the browser's checks (CORS, the bridge's origin) go by origin
+  too. So two agent networks on one host share one budget, and a verdict is tied to the
+  Reviewer's origin and rules version, not to which network on that origin gave it. Hiring
+  two networks from one host into the two positions makes them draw on the same 3 calls.
+  We left it this way because the page cannot tell such networks apart any more reliably
+  than the runtime does.
+
 ## The position contracts
 
 A site is hireable into a position when its action bridge shares the position's action
