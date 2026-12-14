@@ -1,22 +1,332 @@
-# OPC Fleet Studio · agentic-web 最小合规原型
+# OPC Fleet Studio
 
-一人公司（OPC）的 agent 舰队控制台：排队任务 → 推进状态 → 提交演示派工，全程在**访客浏览器里**由 agent 网络完成，无后端。这是 [Cognizant Open Agentic Web Challenge](https://cognizant-agenticweb.devpost.com/) 的参赛原型与测试田。
+**Staff a one-person company with other people's agent websites: probe their real tools
+before hiring, cap each contractor's calls, and let only verifiable work unlock a release.**
 
-## 运行
+Live at https://fleet.whyiyhw.com. Built for the
+[Cognizant Open Agentic Web Challenge](https://cognizant-agenticweb.devpost.com/) as an
+agentic website under the [agentic-web MVP spec](https://github.com/cognizant-ai-labs/agentic-web)
+(Profile 0.3), with that project's `agentify-website` skill.
 
-```bash
-node /path/to/agentify-website/scripts/serve_site.mjs . --port 8080
-# 打开 http://127.0.0.1:8080/ ，在 AI model settings 里填入你的 BYOK key，即可对话
+The page is the control desk of a one-person company (OPC). This site keeps three agents of
+its own. Two positions, Reviewer and Recruiter, are held by other people's agent websites,
+hired by link from the open agentic web. Every agent network, ours and the hired ones, runs
+in the visitor's browser. The only server piece is a small proxy that pays for model calls,
+with a daily cap.
+
+## How it works
+
+### Positions
+
+| Position | Held by | In the network | Sign-off |
+| --- | --- | --- | --- |
+| Front desk | this site | `opc_fleet_assistant`, the front agent | — |
+| Builder | this site | `release_builder`: drafts each task's release card and saves it on the page | — |
+| Publisher | this site | `publisher_agent`: writes a release note from a card that passed | — |
+| Reviewer | a hired site (default: [Review Desk](https://review.whyiyhw.com)) | link slot `reviewer` | yes, if the site is qualified |
+| Recruiter | a hired site (default: [Rayo](https://akshit9162.github.io/rayo/)) | link slot `recruiter` | no, it only suggests |
+
+The roster on the page (`App.AGENTS` in `script.js`) and the network match one to one:
+`scripts/contract-check.mjs` checks that every roster entry names an agent or a link slot,
+and that every agent and slot is on the roster.
+
+### The release card
+
+The unit of work a Reviewer checks is a **release card**: one line of at most 110
+characters, `Title | Claim: … | Source: link or none`, for example
+`Dark mode ships | Claim: pages load 2x faster | Source: none`. The front desk asks the
+Reviewer `Review this card: <card>`. That fits in the 140 characters the consent card
+shows, so the visitor sees everything the Reviewer receives.
+
+### Hiring and the interview
+
+The hiring board, near the top of the page, has one box per hired position. Each box is
+an origin: its border is the boundary between this site and the hired one. It shows the
+contractor's domain, tier, budget and tools, plus the candidates. While a call runs, the
+line to that box lights up.
+
+Before a hire, the page **interviews** the candidate with `contractor-probe.js`:
+
+1. **Static layer.** It reads the candidate's `agent-manifest.json`, network file and
+   `links.json` the way the runtime does, and checks CORS, the network name and the
+   runtime's own validation. If any of this fails, the candidate is **Unreachable** and
+   cannot be hired.
+2. **Live layer.** It loads the candidate's action bridge in a hidden frame, as the
+   runtime does, and asks which actions the bridge really shares with this page's origin.
+   Then it applies the runtime's rule for which agents get them, checks the position's
+   contract, and runs the contract's fixed work samples (reads only, no model).
+   - **Qualified:** the shared actions meet the contract.
+   - **Advisory:** the bridge cannot be loaded, times out (8 s), or shares the wrong
+     tools. The diagnostics say which: `bridge unavailable`, `timed out`,
+     `contract mismatch` or `mcp only`. An advisory Reviewer can talk but cannot sign off.
+
+Hire, swap and fire are buttons on the board. A hire binds the link slot in page memory
+(`engine.top.network.setLink`) and in `localStorage`, so the binding survives a reload.
+Firing unbinds it in both and removes the origin from the runtime's allowed peers. When the
+page opens, Review Desk (Reviewer) and Rayo (Recruiter) are already hired and are
+interviewed again in the background. The Reviewer box has a one-click "Swap to QuorumBus
+(advisory)", which shows the dispatch gate lock, and "Swap back".
+
+The Recruiter searches the open agentic web. The front desk passes the network URLs from
+its answer to `add_candidates`, which keeps only valid network URLs and lists them on the
+board. Nobody is hired until the visitor interviews a candidate and presses Hire.
+
+### Budgets
+
+Each hired site takes at most **3 calls per visit**, counted per origin in `site.js`'s
+consent hook:
+
+- Only **Allow** costs a call. Decline is free.
+- **Always allow** is hidden on the consent card. An "always" answer counts as a single
+  allow, so the runtime never stores it and keeps asking.
+- A 4th call is refused before any card is shown. The status line above the chat and the
+  position's box both say `Budget reached (3/3) — call blocked before consent`.
+- `get_hiring_state` returns each contractor's budget and `blocked_this_turn`, the calls
+  the page blocked during the current visitor message. The runtime tells the model only
+  that the visitor declined, so the front desk reads this to tell a used-up budget from a
+  decline.
+- Demo Replay uses no budget. Checking a verdict from the page (below) is not a call to
+  the site's agent and uses no budget.
+
+### Verify at home
+
+What a model says a Reviewer decided is only shown, never trusted. The verdict that counts
+comes from **this page calling the Reviewer's bridge itself**, with no model.
+`verify_release_card` (a page action, and the "Verify with Reviewer" button on each task)
+first opens this page's own dialog. The dialog names the Reviewer's origin and shows the
+exact card. Only after the visitor confirms does the page call `review_release_card` on
+the Reviewer's bridge with `ActionBridgeClient` from `runtime/action-transport.js`. It
+stores the verdict, the findings, the card's SHA-256, the rules version and the Reviewer's
+origin. A decline returns `cancelled`: nothing is sent and the task's review stays as it
+was.
+
+### The dispatch gate
+
+Submitting the demo job is irreversible, so it is gated. The gate opens only when a
+**qualified** Reviewer is hired and every task's card has a pass from the page's own call
+to that Reviewer. That pass must be for the card as it is now (the Reviewer's
+`card_sha256` equals the page's own hash), from the **current** Reviewer's origin, under
+its current rules version. Otherwise:
+
+- the Dispatch button is disabled and shows the reason;
+- a model's call to `submit_demo_job` opens no dialog and returns
+  `{refused: true, reason}`, with the queue unchanged;
+- editing `task.review.verdict` in devtools changes nothing, because the gate reads a
+  private record of the direct verify;
+- swapping the Reviewer voids the old passes until the new one verifies.
+
+Once the gate is open, the visitor confirms the dispatch in the page's dialog. The receipt
+names the Reviewer's origin, the rules version and each card's hash.
+
+The work loop is: queue a task → Builder drafts the card → the Reviewer sends it back with
+a finding (such as R3: a number needs a source) → Builder fixes it → the page verifies the
+pass → the visitor confirms the dispatch. The send-back and the re-review are two visitor
+messages, to stay inside the runtime's per-message limits.
+
+## Linked sites
+
+This site calls other agent sites only through its two link slots. `links.json` binds
+neither; the hiring board binds them in the visitor's browser.
+
+| Position | Partner | Network URL | What its bridge shares with this site |
+| --- | --- | --- | --- |
+| Reviewer (default) | Review Desk | `https://review.whyiyhw.com/review_desk` | `review_release_card` (read) |
+| Reviewer (candidate) | QuorumBus | `https://marsone507-jpg.github.io/quorumbus/quorum_bus` | `get_bus_state`, `run_adversarial_audit` (no `review_release_card`, so advisory) |
+| Recruiter (default) | Rayo | `https://akshit9162.github.io/rayo/rayo` | `search_agentic_web`, `get_network_report`, `get_index_info` (reads) |
+
+- **The consent card** shows the partner's label, its host and the first 140 characters of
+  the request, before any contact. The runtime offers **Always allow**, which skips the
+  card for that host until the page is reloaded. This site hides that button and counts
+  an "always" answer as one allow (see Budgets), so every call gets its own card.
+- **A request** to the Reviewer is `Review this card: <card>`, with the card from the page
+  word for word. A request to the Recruiter is one short sentence, such as
+  `Find agent sites that review release cards.` The front desk is told never to put names,
+  emails, phone numbers or booking codes in a request. The runtime does not filter
+  requests, so the visitor checks each one on the card.
+- **Where it runs.** A partner's network runs in this browser, on this site's router and
+  model (the site-paid proxy, or the visitor's own key), and each partner agent stops at
+  this site's step limit. It gets only the request text, no chat history, and only the
+  actions its own bridge shares with this site's origin. Those actions run on the
+  partner's origin. A call costs more than the card's token estimate: one partner call
+  used about 2,500 tokens in the official test.
+- **Writes.** None of these partners shares a write with this site. A partner that did
+  would open its own window for the visitor to fill in, and the chat would get only a
+  reference.
+- **Calling this site.** This site's bridge shares one read, `get_fleet_state`, with
+  every origin (`"*"`). Its network URL is `https://fleet.whyiyhw.com/opc_fleet_console`.
+- **Two sites on one machine.** To try a partner locally, serve it under another host name,
+  so the runtime's key cookie of one site does not reach the other:
+
+  ```shell
+  node SKILL_DIR/scripts/serve_site.mjs . --port 8080 --open-as 127.0.0.1
+  node SKILL_DIR/scripts/serve_site.mjs ../opc-review-desk --port 8151 --open-as localhost
+  ```
+
+  Then paste `http://localhost:8151/review_desk` into the Reviewer box, interview it and
+  hire it.
+
+### Why the positions are link slots (a known build warning)
+
+The official build warns about link slots: "link_slots makes the chat ask the visitor for a
+URL and allows that origin for the whole page." `linking.md` recommends a fixed partner URL
+instead. This site keeps the slots on purpose: a slot is what lets a visitor hire, swap and
+fire the site in a position. The risk the warning names is closed in `site.js`:
+
+- only the hiring board binds a slot, after an interview;
+- `engine.onLinkRequired` always returns `null`. The chat never asks for a URL, including
+  when a hired site's own slot (Rayo's `chosen_agent`) calls back;
+- firing a site removes its origin from the runtime's allowed peers;
+- every call still needs the visitor's consent on a card.
+
+`scripts/contract-check.mjs` lists this warning as **known**, with the reason, and does not
+fail on it. With `--build`, it fails on any other build warning.
+
+## The position contracts
+
+A site is hireable into a position when its action bridge shares the position's action
+with the hiring page's origin, as a read that runs in a frame (`availability: "bridge"`),
+and its network gives that action to an agent.
+
+| Position | Contract | Bridge action | What the interview checks |
+| --- | --- | --- | --- |
+| Reviewer | `opc-release-review/1` | `review_release_card` | Two fixed work samples: a card that must pass, and the same card without a source, which must be sent back under R3. Each answer must carry the contract name, a `card_sha256` equal to the page's own hash, and a `policy_version`. |
+| Recruiter | `agentic-web-search/0` | `search_agentic_web` | The action is shared and wired to an agent. A sample search must return results that each have a `networkUrl`. |
+
+**Reviewer, `opc-release-review/1`.** Input `{card}`. Output
+`{contract, verdict: "pass" | "send_back", findings: [{id, field, message}], card_sha256, policy_version}`.
+`card_sha256` is the lowercase hex SHA-256 of the card after normalizing: Unicode NFC,
+trimmed, runs of whitespace made one space. Review Desk is the reference implementation:
+https://review.whyiyhw.com. Its README has the full contract, the rules R1–R6 and the steps
+to build your own hireable Reviewer. In short: share a deterministic `review_release_card`
+read through your bridge, give it a `policy_version`, list it in `actions.agentTools`, and
+give your front agent `website_review_release_card`. Forking the Review Desk does all of
+that. No third-party site in the official directory shares `review_release_card` yet, so
+Review Desk is the only qualified Reviewer today. QuorumBus is listed as an advisory
+candidate: it shares real tools, but not this one.
+
+**Recruiter.** Share a `search_agentic_web` read that takes `{query}` and returns
+`{results: [{networkUrl, …}]}`, as [Rayo](https://akshit9162.github.io/rayo/) does. A
+Recruiter has no sign-off: its finds only become candidates.
+
+## contractor-probe
+
+`contractor-probe.js` is a browser ES module. It needs nothing beyond `runtime/`.
+
+```js
+import { ContractorProbe, POSITIONS } from "./contractor-probe.js";
+
+const report = await ContractorProbe.probe("https://review.whyiyhw.com/review_desk", {
+  position: "reviewer",          // a key of POSITIONS: "reviewer" or "recruiter"
+});
+// report.tier: "qualified" | "advisory" | "unreachable"
+// report.diagnostics: why a candidate is advisory, plus "checker misreport" (a note only)
+// report.checks: [{id, ok, ms, detail}], one per check, with its time
+// report.sharedActions, report.wiring: what the bridge shares, and which agent gets it
+// report.officialCheckerWouldSay: what check_partner.mjs prints for this network
+// report.summary, report.totalMs
 ```
 
-## 合规要点（MVP Profile 0.3）
+Options: `timeoutMs` (8000 per layer), `workSamples` (default `true`), and `fetchImpl`,
+`enforceCors` and `bridgeClient` for Node and tests. A page can add its own position to
+`POSITIONS`, with a contract, an action and work samples.
 
-- `agent-manifest.json` + `opc_fleet_console.network.json` + `links.json`（源文件 `opc_fleet_console.hocon`，用官方 build_network.mjs 构建）
-- runtime/ 为官方指定的 nsdeploy 浏览器运行时改版（ES modules，复制不改）
-- 4 个网站动作：`get_fleet_state`（读）/ `queue_task`（写）/ `set_task_status`（写，带版本检查）/ `submit_demo_job`（不可逆，浏览器先确认）
-- LLM：默认由站点付费（`publisher_funded`）：代理 `fleet-llm.whyiyhw.com`（`proxy/worker.js`）转发到 DeepSeek `deepseek-flash`，有全局每日上限；访客自带 key 时走 BYOK（Otari 托管路由）
-- 无跨站伙伴（peer_policy: closed），prompts 全公开（规范要求网络文件可公开读）
+The Node CLI runs the static layer only. Node cannot load a bridge in a frame, so it cannot
+see what a bridge shares. Use it to check whether your own site can be hired:
 
-## 结构
+```shell
+node scripts/contractor-probe.mjs <network URL> --origin <caller origin> [--position reviewer|recruiter] [--json]
+node scripts/contractor-probe.mjs https://review.whyiyhw.com/review_desk --origin https://fleet.whyiyhw.com --position reviewer
+```
 
-官方 [agentify-website skill](https://github.com/cognizant-ai-labs/agentic-web/tree/main/skills/agentify-website) 与 [pizza 示例](https://github.com/cognizant-ai-labs/agentic-web/tree/main/examples/marrow_point_pizza_agentified) 的等价改造：pizza 的「菜单/购物车/下单」→ OPC 的「舰队花名册/任务队列/演示派工」。
+It sends the caller's `Origin` and checks `Access-Control-Allow-Origin` itself, because
+Node's fetch does not enforce CORS. It prints each check with its time and what the
+network's agents could reach. Exit code: 0 when the static layer passes, 1 when the
+candidate is unreachable, 2 on a bad argument.
+
+**A note on the official checker.** The static checks follow the official
+`check_partner.mjs` (agentify-website skill, Apache-2.0). They differ in one case. A
+network built before toolbox agents (a legacy network, with no toolbox entries) gives
+each of its agents every action its bridge shares (`runtime/runner.js`, `buildToolTable`).
+For those agents, `check_partner.mjs` prints "nothing beyond the partner's own agents",
+which reads as chat-only. The probe grades by the runtime's rule and adds the diagnostic
+`checker misreport` when the checker's description differs. In a live scan of the
+official directory on 2026-12-14, 81 of 129 sites were legacy networks.
+
+## Demo Replay and kiosk
+
+**▶ Demo Replay** runs the work loop with no API key. Only the model is scripted. Page
+actions run for real, the Reviewer's verdicts come from Review Desk's real bridge, and the
+visitor still allows each consent card and confirms each dialog. Replay replaces `chat` on
+the LLM client's prototype. That covers this site's agents and the clients the runtime
+builds for hired sites, so no request reaches the model proxy. Turning Replay off restores
+the real model, and stops a run that is under way. Replay does not script the Recruiter
+branch, because a third-party site's live answers cannot be faked honestly. At the end of
+a run, a button puts the Recruiter request in the chat box for a real run.
+
+- `?replay=1` starts Replay on load.
+- `?kiosk=1` adds an **Auto-confirm** checkbox for unattended booth demos. It is off by
+  default. When ticked, it presses Allow on the hired Reviewer's consent card and confirms
+  the page's dialogs during a Replay run. The public page never offers it.
+- A preset queued while Replay is on runs the same loop over every task.
+
+## Run and test locally
+
+With Node 22+ and the agentify-website skill at `SKILL_DIR` (`skills/agentify-website` in the
+agentic-web repository):
+
+```shell
+# Serve, then open http://127.0.0.1:8080/
+node SKILL_DIR/scripts/serve_site.mjs . --port 8080 --open-as 127.0.0.1
+
+# Rebuild the network after editing the .hocon, then check the generated files are current
+node SKILL_DIR/scripts/build_network.mjs opc_fleet_console.hocon --manifest agent-manifest.json
+node SKILL_DIR/scripts/build_network.mjs opc_fleet_console.hocon --manifest agent-manifest.json --check
+
+# The contract self-check (with --build it also runs the official build and sorts its warnings)
+node scripts/contract-check.mjs
+node scripts/contract-check.mjs . --build SKILL_DIR/scripts/build_network.mjs
+
+# contractor-probe: unit tests (no browser), and the browser test against local fixture sites
+node --test tests/contractor-probe.test.mjs
+node tests/contractor-probe.e2e.cjs
+```
+
+The browser test needs Playwright and Chrome. `tests/fixtures/` holds small partner sites
+for the probe tests; their agent names are test data. `scripts/deploy-pages.sh` deploys
+only the browser bundle, from a temp folder, after `contract-check` passes.
+
+Without a key, chat messages and page data go to DeepSeek (`deepseek-flash`) through the
+site-paid proxy `https://fleet-llm.whyiyhw.com/v1` (`proxy/`). It allows each IP 30 calls a
+minute and the whole site 500 calls a day. With the visitor's own key, they go to the
+provider chosen in the settings (BYOK through Otari).
+
+## Files
+
+| Path | What it is |
+| --- | --- |
+| `index.html`, `styles.css`, `script.js` | The page: hiring board, roster, task queue, dispatch and receipt (`App`) |
+| `hiring.js` | Hiring state, budgets, the board and boundary diagram, interviews, link binding |
+| `contractor-probe.js`, `scripts/contractor-probe.mjs` | The interview: browser module and Node CLI |
+| `site.js` | Mounts the assistant: consent and budgets, the dispatch gate hook, the dialogs |
+| `chat-follow.js` | Keeps the newest chat message in view |
+| `site-actions.js` | The 10 website actions the assistant can call |
+| `replay.js` | Demo Replay and kiosk Auto-confirm |
+| `inspector.js` | The Spec drawer, with "Positions and contracts" |
+| `opc_fleet_console.hocon` | The network's source |
+| `opc_fleet_console.network.json`, `agent-mcp.json`, `.well-known/`, `bridge/action-bridge.html`, `bridge/agent-manifest.json` | Written by the official build; do not edit |
+| `bridge/bridge-actions.js` | The read this site shares with other sites |
+| `agent-manifest.json`, `links.json` | The public bundle files |
+| `runtime/` | The agentify-website browser runtime, copied unchanged |
+| `proxy/` | The site-paid model proxy (a Cloudflare Worker) |
+| `scripts/contract-check.mjs` | The contract self-check |
+| `tests/` | The probe's tests and fixture sites |
+
+## License
+
+This repository's own code is intended to be released under the MIT License; a `LICENSE`
+file will be added when the repository is made public. `runtime/` and the files the build
+writes come from
+[cognizant-ai-labs/agentic-web](https://github.com/cognizant-ai-labs/agentic-web) under
+the Apache License 2.0. `contractor-probe.js` adapts parts of that project's
+`check_partner.mjs` (Apache-2.0), as its header notes. The fonts are under the SIL Open
+Font License.
