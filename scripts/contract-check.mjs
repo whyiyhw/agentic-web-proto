@@ -25,11 +25,24 @@
  *                                   tokens or secret-like keys. Prompt text is public by
  *                                   design; a literal "password" in prose is a warning,
  *                                   not a failure.
+ *   6. roster vs network            every App.AGENTS entry in script.js names an agent or
+ *                                   a link slot of the network, and every agent and slot
+ *                                   is on the roster: no more, no fewer. Read as text,
+ *                                   like the actions module: no site code runs.
+ *   7. official build (optional)    with --build, runs the official build_network.mjs
+ *                                   --check and sorts its WARNING lines: the known ones
+ *                                   (KNOWN_BUILD_WARNINGS) are reported, any other fails.
  *
- * Usage:   node scripts/contract-check.mjs [siteDir]      (default: current directory)
+ * Known warnings are trade-offs the site makes on purpose. They are listed with the
+ * reason, counted apart, and never fail the run. Without --build, the link slot warning
+ * the build would print is still listed, from the network file.
+ *
+ * Usage:   node scripts/contract-check.mjs [siteDir] [--build <build_network.mjs>]
+ *          (siteDir defaults to the current directory; AGENTIFY_BUILD may name the build)
  * Exit:    0 = every check passed, 1 = at least one failed. Warnings never flip exit.
  */
 
+import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { basename, relative, resolve } from "node:path";
 
@@ -37,11 +50,41 @@ import { basename, relative, resolve } from "node:path";
 // CLI
 // ---------------------------------------------------------------------------
 
-const siteDir = resolve(process.argv[2] ?? ".");
+const cliArgs = process.argv.slice(2);
+const buildFlag = cliArgs.indexOf("--build");
+const buildScript = buildFlag >= 0 ? cliArgs[buildFlag + 1] : process.env.AGENTIFY_BUILD;
+if (buildFlag >= 0) cliArgs.splice(buildFlag, 2);
+if (buildFlag >= 0 && !buildScript) {
+  console.error("contract-check: --build needs the path of build_network.mjs");
+  process.exit(1);
+}
+
+const siteDir = resolve(cliArgs[0] ?? ".");
 if (!existsSync(siteDir) || !statSync(siteDir).isDirectory()) {
   console.error(`contract-check: site directory not found: ${siteDir}`);
   process.exit(1);
 }
+
+/**
+ * The official build's warnings this site keeps on purpose, each with the reason. Any
+ * other build warning fails the check.
+ */
+const KNOWN_BUILD_WARNINGS = [
+  {
+    id: "link-slots",
+    match: /^WARNING: link_slots\b/,
+    why: "the hired positions (Reviewer, Recruiter) are link slots so a visitor can hire, swap and fire "
+      + "the site in each one at run time. The risk the build names is closed in site.js: the slots are bound "
+      + "only by the hiring board after an interview, and engine.onLinkRequired always returns null, so the "
+      + "chat never asks the visitor for a URL.",
+  },
+];
+
+/**
+ * Where the roster lives: App.AGENTS in script.js. Each entry's network field names an
+ * agent or a link slot of the network.
+ */
+const ROSTER_SOURCE = "script.js";
 
 const rel = (abs) => relative(siteDir, abs).split("\\").join("/") || ".";
 
@@ -53,10 +96,13 @@ const results = [];
 let passed = 0;
 let failed = 0;
 let warned = 0;
+let knownCount = 0;
 
 const pass = (name, detail = "") => { results.push({ ok: true, name, detail }); passed++; };
 const fail = (name, detail = "") => { results.push({ ok: false, name, detail }); failed++; };
 const warn = (name, detail = "") => { results.push({ warn: true, name, detail }); warned++; };
+const known = (name, detail = "") => { results.push({ known: true, name, detail }); knownCount++; };
+const note = (name, detail = "") => { results.push({ note: true, name, detail }); };
 const section = (title) => { results.push({ section: true, name: title }); };
 
 const report = (ok, name, detail = "") => (ok ? pass : fail)(name, detail);
@@ -319,6 +365,8 @@ if (manifest?.actions && nonEmpty(manifest.actions.bridge)) {
 section("network definitions");
 
 const securityScanFiles = []; // {label, absPath}
+const networkMembers = { agents: new Set(), slots: new Set() }; // over every network, for section 6
+const hoconSources = []; // {name, absPath}, for section 7
 
 // The manifest usually points at the resolved `<name>.network.json`; some sites
 // point at the `<name>.hocon` source. For a .hocon target we fall back to the
@@ -357,6 +405,7 @@ for (const target of networkTargets) {
   const hoconSource = resolved.path.replace(/\.network\.json$/i, ".hocon");
   if (resolved.kind === "json" && existsSync(hoconSource)) {
     securityScanFiles.push({ label: rel(hoconSource), absPath: hoconSource });
+    hoconSources.push({ name: target.name, absPath: hoconSource });
     pass(`hocon source present for "${target.name}"`, `${rel(hoconSource)} (scanned for secrets; deep checks run on the resolved json)`);
   }
 
@@ -429,6 +478,7 @@ for (const target of networkTargets) {
     else if (entry.toolbox !== undefined) toolboxEntries.push(entry);
   }
   report(everyNamed, `network "${target.name}" every tool entry has a name`);
+  agentEntries.forEach((agent) => networkMembers.agents.add(agent.name));
 
   // agent entries: name, function.description, function.parameters, instructions, tools[]
   let agentsOk = true;
@@ -491,10 +541,13 @@ for (const target of networkTargets) {
     refProblems.length === 0
       ? `${websiteRefs.size} website_* reference(s) resolved`
       : refProblems.join(" | "));
+  linkSlots.forEach((slot) => networkMembers.slots.add(slot));
   if (linkSlots.size > 0) {
     const unused = [...linkSlots].filter((slot) => !usedSlots.has(slot));
     report(unused.length === 0, `network "${target.name}" every link slot is in some agent's tools`,
       unused.length === 0 ? [...linkSlots].join(", ") : `unused: ${unused.join(", ")}`);
+    const slotWarning = KNOWN_BUILD_WARNINGS.find((w) => w.id === "link-slots");
+    known(`network "${target.name}" link slots (${[...linkSlots].join(", ")}): the official build warns`, slotWarning.why);
   }
 }
 
@@ -649,6 +702,120 @@ for (const { label, absPath } of securityScanFiles) {
 }
 
 // ---------------------------------------------------------------------------
+// Section 6: the roster on the page vs the network
+// ---------------------------------------------------------------------------
+
+section("roster vs network");
+
+/**
+ * Read App.AGENTS from the page's source as text: the array literal after
+ * "static AGENTS =", each top-level {...} entry in it, and each entry's id, network and
+ * hired fields. Brackets inside strings are skipped. The browser module is never run.
+ *
+ * :param src: The text of script.js.
+ * :return: [{id, network, hired}], or null when the array is not found or not closed.
+ */
+function readRoster(src) {
+  const start = src.search(/static\s+AGENTS\s*=\s*\[/);
+  if (start < 0) return null;
+  const entries = [];
+  let depth = 0;
+  let quote = null;
+  let entryStart = -1;
+  for (let i = src.indexOf("[", start); i < src.length; i++) {
+    const ch = src[i];
+    if (quote) {
+      if (ch === "\\") i++;
+      else if (ch === quote) quote = null;
+    } else if (ch === '"' || ch === "'" || ch === "`") {
+      quote = ch;
+    } else if (ch === "[" || ch === "{") {
+      if (depth === 1 && ch === "{") entryStart = i;
+      depth++;
+    } else if (ch === "]" || ch === "}") {
+      depth--;
+      if (depth === 1 && ch === "}") entries.push(src.slice(entryStart, i + 1));
+      if (depth === 0) {
+        const field = (entry, key) => entry.match(new RegExp(`(?:^|[{,\\n])\\s*${key}\\s*:\\s*(?:"([^"]*)"|'([^']*)'|(true|false))`));
+        return entries.map((entry) => {
+          const id = field(entry, "id");
+          const net = field(entry, "network");
+          const hired = field(entry, "hired");
+          return {
+            id: id ? id[1] ?? id[2] : null,
+            network: net ? net[1] ?? net[2] : null,
+            hired: hired ? hired[3] === "true" : null,
+          };
+        });
+      }
+    }
+  }
+  return null;
+}
+
+const rosterPath = resolve(siteDir, ROSTER_SOURCE);
+if (!existsSync(rosterPath)) {
+  warn(`roster source ${ROSTER_SOURCE} absent`, "no App.AGENTS to compare with the network");
+} else {
+  const roster = readRoster(readText(rosterPath));
+  if (roster === null || roster.length === 0) {
+    fail(`${ROSTER_SOURCE} declares App.AGENTS`, "no static AGENTS = [...] array found");
+  } else {
+    const noNetwork = roster.filter((r) => !r.id || !r.network);
+    report(noNetwork.length === 0, `every App.AGENTS entry has an id and a network field`,
+      noNetwork.length === 0 ? `${roster.length} entries` : `missing in: ${noNetwork.map((r) => r.id ?? "?").join(", ")}`);
+    const members = new Set([...networkMembers.agents, ...networkMembers.slots]);
+    const names = roster.map((r) => r.network).filter(Boolean);
+    const unknown = names.filter((n) => !members.has(n));
+    const offRoster = [...members].filter((m) => !names.includes(m));
+    const twice = names.filter((n, i) => names.indexOf(n) !== i);
+    const same = unknown.length === 0 && offRoster.length === 0 && twice.length === 0;
+    report(same, "roster matches the network: one App.AGENTS entry per agent and link slot, no more, no fewer",
+      same
+        ? roster.map((r) => `${r.id}→${r.network}`).join(", ")
+        : [unknown.length ? `on the roster, not in the network: ${unknown.join(", ")}` : "",
+           offRoster.length ? `in the network, not on the roster: ${offRoster.join(", ")}` : "",
+           twice.length ? `named twice: ${twice.join(", ")}` : ""].filter(Boolean).join(" | "));
+    const wrongKind = roster.filter((r) => r.network && members.has(r.network)
+      && r.hired !== networkMembers.slots.has(r.network));
+    report(wrongKind.length === 0, "hired positions are link slots; this site's own staff are agents",
+      wrongKind.length === 0
+        ? `slots: ${roster.filter((r) => r.hired).map((r) => r.id).join(", ")}`
+        : wrongKind.map((r) => `${r.id} (hired: ${r.hired}, ${networkMembers.slots.has(r.network) ? "slot" : "agent"})`).join(", "));
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Section 7: the official build, when --build names it
+// ---------------------------------------------------------------------------
+
+section("official build --check (optional)");
+
+if (!buildScript) {
+  note("official build not run", "pass --build <SKILL_DIR>/scripts/build_network.mjs to run it and sort its warnings");
+} else if (!existsSync(resolve(buildScript))) {
+  fail("official build script exists", `missing: ${buildScript}`);
+} else {
+  for (const { name, absPath } of hoconSources) {
+    const run = spawnSync(process.execPath,
+      [resolve(buildScript), absPath, "--manifest", manifestPath, "--check"],
+      { cwd: siteDir, encoding: "utf8" });
+    const lines = `${run.stdout ?? ""}\n${run.stderr ?? ""}`.split(/\r?\n/);
+    report(run.status === 0, `official build --check passes for "${name}"`,
+      run.status === 0 ? "generated files are up to date" : lines.filter((l) => /ERROR|FAIL|stale|out of date/i.test(l)).join(" | ") || `exit ${run.status}`);
+    const warnings = lines.filter((l) => l.startsWith("WARNING:"));
+    const unknownWarnings = [];
+    for (const line of warnings) {
+      const match = KNOWN_BUILD_WARNINGS.find((w) => w.match.test(line));
+      if (match) known(`official build warning "${match.id}" for "${name}"`, line.slice("WARNING: ".length));
+      else unknownWarnings.push(line);
+    }
+    report(unknownWarnings.length === 0, `official build prints only known warnings for "${name}"`,
+      unknownWarnings.length === 0 ? `${warnings.length} warning(s), all known` : unknownWarnings.join(" | "));
+  }
+}
+
+// ---------------------------------------------------------------------------
 // Summary
 // ---------------------------------------------------------------------------
 
@@ -656,7 +823,7 @@ const width = Math.max(...results.filter((r) => !r.section).map((r) => r.name.le
 console.log("─".repeat(72));
 for (const r of results) {
   if (r.section) { console.log(`\n== ${r.name} ==\n`); continue; }
-  const mark = r.warn ? "⚠" : r.ok ? "✓" : "✗";
+  const mark = r.note ? "·" : r.known ? "◇" : r.warn ? "⚠" : r.ok ? "✓" : "✗";
   const detail = r.detail ? ` — ${r.detail}` : "";
   console.log(`${mark} ${r.name.padEnd(width)}${detail}`);
 }
@@ -665,5 +832,9 @@ if (warned > 0) {
   console.log(`warnings (${warned}, informational only):`);
   for (const r of results.filter((r) => r.warn)) console.log(`  ⚠ ${r.name}${r.detail ? ` — ${r.detail}` : ""}`);
 }
-console.log(`\nPASS ${passed} checks / FAILED ${failed}`);
+if (knownCount > 0) {
+  console.log(`known warnings (${knownCount}, kept on purpose, never a failure):`);
+  for (const r of results.filter((r) => r.known)) console.log(`  ◇ ${r.name}`);
+}
+console.log(`\nPASS ${passed} checks / FAILED ${failed} / KNOWN ${knownCount}`);
 process.exit(failed > 0 ? 1 : 0);
