@@ -1,0 +1,18 @@
+{
+  "protocol": "nsdeploy-link/v1",
+  "exports": [
+    {
+      "network": "opc_fleet_console",
+      "front_man": "opc_fleet_assistant",
+      "aliases": [
+        "opc_fleet_console",
+        "opc_fleet_assistant"
+      ],
+      "url": "opc_fleet_console"
+    }
+  ],
+  "imports": [],
+  "link_updates": {
+    "mode": "browser-local"
+  }
+}

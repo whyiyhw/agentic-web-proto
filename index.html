@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="description" content="OPC Fleet Console: the one-person company's agent fleet on a single page. Queue tasks for the agents, move them along and submit a demo dispatch job, with an assistant that does the same for you.">
+    <title>OPC Fleet Console · One Person Company</title>
+    <link rel="icon" href="favicon.svg" type="image/svg+xml">
+    <link rel="stylesheet" href="styles.css">
+    <script type="module" src="script.js"></script>
+    <script type="module" src="site.js"></script>
+  </head>
+  <body>
+    <header>
+      <a class="brand" href="#">OPC Fleet <span>Console</span></a>
+      <nav aria-label="Main navigation"><a href="#fleet">Fleet</a><a href="#tasks">Task queue</a><a href="#about">About</a><a href="#assistant">Ask the fleet</a></nav>
+    </header>
+    <main>
+      <section class="intro" aria-labelledby="welcome">
+        <p class="eyebrow">One Person Company · agent fleet</p>
+        <h1 id="welcome">One person.<br>A whole fleet.</h1>
+        <p>Queue the work. The agents take it from here.</p>
+        <p id="demo-note" class="demo-note">Developer demo — dispatches are simulated, with no real runs, deployments or costs.</p>
+      </section>
+      <div class="ordering-layout">
+        <section id="fleet" aria-labelledby="fleet-heading">
+          <h2 id="fleet-heading">The fleet</h2>
+          <p id="fleet-note">Four agents cover the whole delivery loop: finding demand, building the software, reviewing it and publishing the story.</p>
+          <p id="scope-note">Reviewer shows "busy" because a review round is running elsewhere in this demo. Agent statuses here are page state, not live telemetry.</p>
+          <div id="fleet-roster" class="menu-items"></div>
+          <noscript>Please enable JavaScript to view the roster and queue tasks.</noscript>
+        </section>
+        <section id="tasks" class="cart" aria-labelledby="tasks-heading">
+          <h2 id="tasks-heading">Task queue</h2>
+          <p id="empty-queue">The queue is empty. Queue a task to get started.</p>
+          <ul id="task-items" class="cart-items"></ul>
+          <p id="workflow-note" class="demo-note">Tasks flow queued → running → done. Submitting a demo job dispatches the whole queue in one receipt.</p>
+          <form id="task-form">
+            <label for="task-title">Task title</label>
+            <input id="task-title" name="title" required maxlength="120" placeholder="What should be done?">
+            <label for="task-assignee">Assign to</label>
+            <select id="task-assignee" name="assignee">
+              <option value="scout">Scout — demand radar</option>
+              <option value="builder">Builder — software construction</option>
+              <option value="reviewer">Reviewer — independent review</option>
+              <option value="publisher">Publisher — distribution</option>
+            </select>
+            <label for="task-priority">Priority</label>
+            <select id="task-priority" name="priority">
+              <option value="high">High</option>
+              <option value="normal" selected>Normal</option>
+              <option value="low">Low</option>
+            </select>
+            <button type="submit">Queue task</button>
+          </form>
+          <p class="total">Queue <strong id="queue-total">0 tasks</strong></p>
+        </section>
+      </div>
+      <p id="queue-status" class="visually-hidden" role="status"></p>
+      <section id="jobs" class="cart" aria-labelledby="jobs-heading">
+        <h2 id="jobs-heading">Demo dispatch</h2>
+        <form id="job-form">
+          <label for="job-name">Demo job name</label>
+          <input id="job-name" name="jobName" required maxlength="80" placeholder="Such as: December shipping week">
+          <button id="submit-job" type="submit" disabled>Submit demo job</button>
+        </form>
+      </section>
+      <section id="confirmation" class="confirmation" aria-labelledby="confirmation-heading" tabindex="-1" hidden>
+        <p class="eyebrow">Dispatched</p>
+        <h2 id="confirmation-heading">Demo job received!</h2>
+        <p id="job-summary"></p>
+        <p>This confirmation is simulated. Refreshing the page clears it.</p>
+      </section>
+      <section id="about" class="visit" aria-labelledby="about-heading">
+        <h2 id="about-heading">About this console</h2>
+        <p id="about-note">It is the control page of a one-person company: one human directs, the agents do the loops. Built as the entry for the Open Agentic Web Challenge — the whole thing runs in your browser, no backend.</p>
+        <p id="handoff-note">Read more about the fleet and its work at the
+          <a href="https://whyiyhw.github.io/">one-person company blog</a>, and see the code on
+          <a href="https://github.com/whyiyhw">GitHub</a>.</p>
+      </section>
+      <section id="assistant" class="assistant" aria-labelledby="assistant-heading">
+        <h2 id="assistant-heading">Ask the fleet</h2>
+        <p>Ask what each agent does, queue tasks for them, move tasks along or submit a demo dispatch job — the assistant does all of it with you, right on this page.</p>
+        <p class="assistant-note">Your messages and this page's data go to the LLM provider you choose in the settings below. You confirm anything that cannot be undone before it happens.</p>
+        <p id="assistant-status" role="status">Connecting the assistant… If this message stays, the assistant could not load. You can still use the page directly.</p>
+        <div id="agent-app">
+          <div data-ns-slot="header"></div>
+          <div class="assistant-tools">
+            <div data-ns-slot="agents"></div>
+            <details class="assistant-settings">
+              <summary>⚙ AI model settings</summary>
+              <div data-ns-slot="settings"></div>
+            </details>
+          </div>
+          <div data-ns-slot="chat"></div>
+        </div>
+      </section>
+    </main>
+    <footer>OPC Fleet Console · one person, one fleet · A simple example for the Open Agentic Web</footer>
+  </body>
+</html>

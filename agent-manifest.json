@@ -1,0 +1,80 @@
+{
+  "brand": "OPC Fleet Console",
+  "networks": [
+    {
+      "name": "opc_fleet_console",
+      "front_man": "opc_fleet_assistant",
+      "hocon": "./opc_fleet_console.network.json",
+      "description": "Ask what each agent of the one-person company's fleet does, queue tasks for them, move task statuses along the workflow and submit a demo dispatch job.",
+      "tags": [
+        "agentified-website"
+      ],
+      "sample_queries": [
+        "What agents are in the fleet and what can each one do?",
+        "Queue a task for Builder: write a landing page for the minigame.",
+        "Mark T-101 as running.",
+        "Which tasks are still queued?",
+        "Submit a demo job named December shipping week for the whole queue.",
+        "Who publishes the finished work, and where can I read it?"
+      ]
+    }
+  ],
+  "llm_router": {
+    "base_url": "https://api.otari.ai/api/v1",
+    "mock": false,
+    "byok_router": "https://api.otari.ai/api/v1"
+  },
+  "allowed_peers": [],
+  "peer_policy": {
+    "mode": "closed",
+    "deny_origins": [],
+    "note": "This console calls no partner sites: everything runs on this page."
+  },
+  "agent_mcp": {
+    "protocol": "nsdeploy-agent-mcp/v1",
+    "network": "opc_fleet_console",
+    "front_man": "opc_fleet_assistant",
+    "available": false,
+    "reason": "This is a static bundle; a public MCP facade requires an application host."
+  },
+  "theme": {
+    "primary": "#0f6f5f"
+  },
+  "linking": {
+    "protocol": "nsdeploy-link/v1",
+    "exports": [
+      {
+        "network": "opc_fleet_console",
+        "front_man": "opc_fleet_assistant",
+        "aliases": [
+          "opc_fleet_console",
+          "opc_fleet_assistant"
+        ],
+        "url": "opc_fleet_console"
+      }
+    ],
+    "imports": [],
+    "link_updates": {
+      "mode": "browser-local"
+    }
+  },
+  "deployment": {
+    "mode": "static",
+    "self_contained_runtime": true,
+    "browser_mock": false,
+    "direct_byok": true,
+    "direct_mcp_requires_cors": true,
+    "public_mcp_facade": false
+  },
+  "actions": {
+    "version": 1,
+    "module": "./site-actions.js",
+    "agentTools": [
+      "get_fleet_state",
+      "queue_task",
+      "set_task_status",
+      "submit_demo_job"
+    ],
+    "bridge": "./bridge/action-bridge.html"
+  }
+}
