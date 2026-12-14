@@ -1,4 +1,6 @@
 #!/usr/bin/env node
+// Adapted from skills/agentify-website/scripts/check_partner.mjs in
+// cognizant-ai-labs/agentic-web (Apache-2.0).
 // Check another site's agent network from the command line: the static layer of
 // contractor-probe.js, for anyone who wants to know whether their own site can be hired.
 //

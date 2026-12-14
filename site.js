@@ -1,3 +1,5 @@
+// Adapted from skills/agentify-website/templates/site.js in cognizant-ai-labs/agentic-web
+// (Apache-2.0).
 // Mounts the assistant inside the existing page. Load it with:
 //   <script type="module" src="site.js"></script>
 // The page needs the mount markup from assistant-section.html.

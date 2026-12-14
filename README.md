@@ -339,6 +339,12 @@ This repository's own code is intended to be released under the MIT License; a `
 file will be added when the repository is made public. `runtime/` and the files the build
 writes come from
 [cognizant-ai-labs/agentic-web](https://github.com/cognizant-ai-labs/agentic-web) under
-the Apache License 2.0. `contractor-probe.js` adapts parts of that project's
-`check_partner.mjs` (Apache-2.0), as its header notes. The fonts are under the SIL Open
-Font License.
+the Apache License 2.0. These files are adapted from that project (Apache-2.0), as their
+headers note:
+
+- `contractor-probe.js` and `scripts/contractor-probe.mjs`, from
+  `skills/agentify-website/scripts/check_partner.mjs`;
+- `site.js`, from `skills/agentify-website/templates/site.js`;
+- `chat-follow.js`, from `examples/guesthouse_agentified/chat-follow.js`.
+
+The fonts are under the SIL Open Font License.

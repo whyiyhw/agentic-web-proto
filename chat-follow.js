@@ -1,3 +1,6 @@
+// Adapted from examples/guesthouse_agentified/chat-follow.js in cognizant-ai-labs/agentic-web
+// (Apache-2.0).
+
 /**
  * Keeps the newest chat message in view while the visitor reads the chat.
  *
