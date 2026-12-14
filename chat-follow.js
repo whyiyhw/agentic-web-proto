@@ -2,18 +2,25 @@
  * Keeps the newest chat message in view while the visitor reads the chat.
  *
  * The chat grows with the page instead of scrolling inside a box, and its message box
- * sticks to the bottom of the screen. The runtime still scrolls its own message list,
- * which now has nothing to scroll, so this class scrolls the page instead.
+ * sits right under the last message. The runtime still scrolls its own message list,
+ * which now has nothing to scroll, so this class scrolls the page instead: as a reply
+ * grows, the page follows, so the reply and the message box under it stay on screen.
  *
  * It only scrolls when the visitor was already at the end of the chat, or is typing in
  * it. A reply never pulls a visitor away from the page's own forms.
  */
 export class ChatFollow {
   /**
-   * How far, in pixels, the last message may end below the message box and still count
-   * as "at the end of the chat".
+   * How far, in pixels, the message box may sit below the bottom of the window and
+   * still count as "at the end of the chat".
    */
   static NEAR = 120;
+
+  /**
+   * The room, in pixels, left between the message box and the bottom of the window
+   * after following a reply.
+   */
+  static ROOM = 16;
 
   /**
    * Start following the chat that the runtime mounted in root.
@@ -45,41 +52,45 @@ export class ChatFollow {
   }
 
   /**
-   * Tell whether the message box is on screen.
+   * Tell whether the chat is on screen: some of it between its first message and the
+   * message box under the last one.
    *
-   * :return: True when some of the message box is in the window.
+   * :return: True when part of the chat is in the window.
    */
-  static barOnScreen() {
-    const bar = ChatFollow.inputBar.getBoundingClientRect();
-    return bar.top < window.innerHeight && bar.bottom > 0;
+  static chatOnScreen() {
+    const top = ChatFollow.messages.getBoundingClientRect().top;
+    const bottom = ChatFollow.inputBar.getBoundingClientRect().bottom;
+    return top < window.innerHeight && bottom > 0;
   }
 
   /**
-   * Tell how far the last message ends below the top of the message box.
+   * Tell how far the message box ends below the bottom of the window, leaving ROOM.
    *
-   * :return: The distance in pixels, or a negative number when it ends above it.
+   * :return: The distance in pixels, or a negative number when it is fully on screen.
    */
   static gap() {
-    const end = ChatFollow.messages.getBoundingClientRect().bottom;
-    return end - ChatFollow.inputBar.getBoundingClientRect().top;
+    const end = ChatFollow.inputBar.getBoundingClientRect().bottom + ChatFollow.ROOM;
+    return end - window.innerHeight;
   }
 
   /**
    * Tell whether the visitor is reading the end of the chat.
    *
-   * :return: True when the message box is on screen and the last message ends near it.
+   * :return: True when the chat is on screen and the message box is at most NEAR below
+   *   the window.
    */
   static isAtEnd() {
-    return ChatFollow.barOnScreen() && ChatFollow.gap() < ChatFollow.NEAR;
+    return ChatFollow.chatOnScreen() && ChatFollow.gap() < ChatFollow.NEAR;
   }
 
   /**
-   * Scroll the page so the newest message ends just above the message box. This runs
-   * when the chat changes, and only when the visitor was at the end or is typing.
+   * Scroll the page so the message box, under the newest message, is back on screen.
+   * This runs when the chat changes, and only when the visitor was at the end or is
+   * typing.
    */
   static follow() {
     const typing = ChatFollow.inputBar.contains(document.activeElement);
-    if (!ChatFollow.barOnScreen() || !(ChatFollow.atEnd || typing)) {
+    if (!ChatFollow.chatOnScreen() || !(ChatFollow.atEnd || typing)) {
       return;
     }
     const gap = ChatFollow.gap();

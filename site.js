@@ -58,6 +58,7 @@ export class AssistantMount {
       status.textContent = needsKey
         ? "Assistant needs your AI provider key. Add it in AI model settings below."
         : "Assistant connected to this page.";
+      status.classList.toggle("status-quiet", !needsKey);
       if (!needsKey) {
         AssistantMount.greet();
       }
@@ -196,6 +197,11 @@ export class AssistantMount {
       // The dialog then opens the exact call, and the visitor decides.
       console.error("Could not add details to the confirmation dialog", error);
     }
+    // Readable details also name where the action goes, so the visitor sees the
+    // destination and every argument without opening "Technical details".
+    if (!details.refusal && Object.keys(details).length) {
+      details = {...details, "Sent to": `${item.origin} (this page)`};
+    }
     return {
       ...AssistantMount.DIALOGS[item.action],
       details: details,
@@ -227,10 +233,12 @@ export class AssistantMount {
     for (const line of check.tasks) {
       lines.push(`${line.id} ${line.title} — ${line.assigneeName} (${line.status})`);
     }
+    // The dispatch plan only regroups these same lines by agent, so the dialog shows
+    // them once. Each argument of the call has its own row.
     return {
       "Job name": check.name,
       "Tasks dispatched": lines.join(" | "),
-      "Dispatch plan": check.plan,
+      "Queue version": String(args.expectedVersion),
     };
   }
 
@@ -276,6 +284,7 @@ export class AssistantMount {
       exact.open = true;
     }
     const confirmButton = document.createElement("button");
+    confirmButton.className = "assistant-confirm";
     confirmButton.textContent = content.confirm;
     confirmButton.addEventListener("click", dialog.close.bind(dialog, "confirm"));
     const declineButton = document.createElement("button");
@@ -284,7 +293,12 @@ export class AssistantMount {
     declineButton.addEventListener("click", dialog.close.bind(dialog, "decline"));
     // Escape also closes the dialog, without "confirm".
     dialog.addEventListener("close", AssistantMount.finishDialog.bind(null, dialog, resolve));
-    dialog.append(exact, confirmButton, declineButton);
+    // One row on the right: the way out first, then the confirming button, in both
+    // reading and Tab order.
+    const actions = document.createElement("div");
+    actions.className = "assistant-actions";
+    actions.append(declineButton, confirmButton);
+    dialog.append(exact, actions);
     document.body.append(dialog);
     dialog.showModal();
   }

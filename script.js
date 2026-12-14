@@ -284,7 +284,8 @@ export class App {
     for (const agent of App.AGENTS) {
       const article = App.element("article", undefined, "menu-item");
       const heading = App.element("div", undefined, "item-heading");
-      heading.append(App.element("h3", agent.name), App.element("strong", agent.status));
+      heading.append(App.element("h3", agent.name),
+        App.element("strong", agent.status, `agent-status ${agent.status}`));
       article.append(heading, App.element("p", agent.role, "dietary"),
         App.element("p", agent.skill));
       list.append(article);
@@ -623,15 +624,27 @@ export class App {
     for (const task of this.tasks.values()) {
       const row = App.element("li");
       const line = App.element("div", undefined, "cart-line");
-      const meta = App.element("span", `${task.assigneeName} · ${task.priority} · `);
-      meta.append(App.element("span", task.status, `status-badge ${task.status}`));
+      // The dot only sits between the two words, so a wrapped badge never trails one.
+      const meta = App.element("span", undefined, "task-meta");
+      meta.append(App.element("span", `${task.assigneeName} · ${task.priority}`),
+        App.element("span", task.status, `status-badge ${task.status}`));
       line.append(App.element("strong", `${task.id} ${task.title}`), meta);
       row.append(line, this.taskControls(task), this.taskFeedbackLine(task));
       this.taskList.append(row);
     }
     document.querySelector("#empty-queue").hidden = this.tasks.size > 0;
+    // The empty-state picture goes with the message.
+    const emptyState = document.querySelector("#queue-empty-state");
+    if (emptyState) {
+      emptyState.hidden = this.tasks.size > 0;
+    }
     document.querySelector("#queue-total").textContent = `${this.tasks.size} ${this.tasks.size === 1 ? "task" : "tasks"}`;
     document.querySelector("#submit-job").disabled = this.tasks.size === 0;
+    // The muted line under the dispatch button says why it waits.
+    const jobHint = document.querySelector("#job-hint");
+    if (jobHint) {
+      jobHint.hidden = this.tasks.size > 0;
+    }
     this.renderMetrics();
   }
 

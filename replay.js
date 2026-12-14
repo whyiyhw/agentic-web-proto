@@ -239,6 +239,7 @@ export class DemoReplay {
       status.textContent = DemoReplay.needsKeyNote()
         ? "Assistant needs your AI provider key. Add it in AI model settings below. Demo Replay is off."
         : "Assistant connected to this page. Demo Replay is off.";
+      status.classList.toggle("status-quiet", !DemoReplay.needsKeyNote());
     }
     const badge = document.querySelector("#agent-app .ns-llmbadge");
     if (badge && DemoReplay.needsKeyNote()) {
@@ -343,11 +344,13 @@ export class DemoReplay {
     const status = document.querySelector("#assistant-status");
     if (status) {
       status.textContent = "Demo Replay is on: model replies come from a fixed script, no key used. The page still runs every action for real, and the demo dispatch waits for your confirmation. Turn Replay off to use your own model.";
+      status.classList.remove("status-quiet");
     }
     const badge = document.querySelector("#agent-app .ns-llmbadge");
     if (badge) {
       badge.className = "ns-llmbadge real";
-      badge.textContent = "▶ Demo Replay — scripted model";
+      // The badge's own dot already marks it, so no ▶ here (the intro button keeps it).
+      badge.textContent = "Demo Replay — scripted model";
       badge.title = "Demo Replay answers model calls from a fixed script. No key is used and nothing reaches a provider.";
     }
     const settings = document.querySelector("#agent-app .ns-settings");

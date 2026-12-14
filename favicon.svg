@@ -1,8 +1,9 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+  <!-- OPC Fleet Studio: one lead and three agents, the org chart as a mark. -->
   <rect width="32" height="32" rx="7" fill="#a63220"/>
-  <path d="M7 10c6-3 12-3 18 0L16 27z" fill="#f6d58a"/>
-  <path d="M7 10c6-3 12-3 18 0" fill="none" stroke="#d9a066" stroke-width="3" stroke-linecap="round"/>
-  <circle cx="13" cy="14" r="2" fill="#a63220"/>
-  <circle cx="19" cy="16" r="2" fill="#a63220"/>
-  <circle cx="16" cy="21" r="1.6" fill="#a63220"/>
+  <path d="M16 12v4M7 22v-6h18v6M16 16v6" fill="none" stroke="#fdf6e3" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="16" cy="9" r="4" fill="#f6d58a"/>
+  <circle cx="7" cy="23.5" r="3" fill="#fdf6e3"/>
+  <circle cx="16" cy="23.5" r="3" fill="#fdf6e3"/>
+  <circle cx="25" cy="23.5" r="3" fill="#fdf6e3"/>
 </svg>

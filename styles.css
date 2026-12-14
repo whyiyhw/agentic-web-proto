@@ -36,6 +36,8 @@
   --brand: #a63220;
   --brand-dark: #822718;
   --brand-soft: #f8e6df;
+  /* The light wash a secondary button takes on hover, under its brick-red outline. */
+  --brand-wash: #fcf1ee;
   --focus: #216c99;
   --veg: #3d6333;
   --display: "Fredoka", "Nunito", system-ui, sans-serif;
@@ -85,9 +87,10 @@ a:hover { color: var(--brand-dark); }
   background: url("favicon.svg") center / contain no-repeat;
 }
 .brand span { color: var(--brand); }
-nav { display: flex; flex-wrap: wrap; gap: 4px; }
+/* 28–32px between the words: 8px of gap plus each pill's own padding. */
+nav { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 nav a {
-  padding: 7px 14px;
+  padding: 7px 12px;
   border-radius: 999px;
   font-weight: 700;
   color: var(--ink-soft);
@@ -95,13 +98,14 @@ nav a {
 }
 nav a:hover { color: var(--ink); background: var(--paper-deep); }
 /* The assistant link stands out, as the way to ask instead of searching. */
-nav a[href$="#assistant"] { color: #fff; background: var(--brand); }
+nav a[href$="#assistant"] { margin-left: 4px; padding-inline: 16px; color: #fff; background: var(--brand); }
 nav a[href$="#assistant"]:hover { color: #fff; background: var(--brand-dark); }
 
 .intro {
   max-width: 820px;
   margin: 0 auto;
-  padding: clamp(36px, 8vh, 88px) 0 40px;
+  /* A short top, so the fleet and the queue peek above the fold on a laptop. */
+  padding: 24px 0 48px;
   text-align: center;
 }
 .intro > p:not([class]) { font-size: 1.2rem; color: var(--ink-soft); }
@@ -142,15 +146,20 @@ p { margin: 12px 0; text-wrap: pretty; }
   background: var(--paper-deep);
 }
 
-/* Menu and order */
+/* The fleet and the task queue */
 .ordering-layout {
   display: grid;
   grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr);
   gap: 40px;
   align-items: start;
 }
+/* Side by side, the fleet's heading drops by the queue card's top padding, so the two
+   headings share a line. */
+@media (min-width: 721px) {
+  #fleet { padding-top: 29px; }
+}
 .menu-items { display: grid; gap: 14px; margin-top: 24px; }
-/* Each pizza is a row card, with its picture on the left. */
+/* Each agent is a row card, with its picture on the left. */
 .menu-item {
   display: grid;
   grid-template-columns: 104px minmax(0, 1fr);
@@ -168,27 +177,55 @@ p { margin: 12px 0; text-wrap: pretty; }
   width: 104px;
   aspect-ratio: 1;
   border-radius: 16px;
-  background: var(--paper-deep) center / 86% no-repeat;
+  /* The illustrations carry their own beige; this matches it while they load. */
+  background: #f2e8d5 center / cover no-repeat;
 }
 .menu-item > * { grid-column: 2; }
-/* The pictures follow the menu order in script.js. */
-.menu-item:nth-child(1)::before { background-image: url("img/pizza-margherita.svg"); }
-.menu-item:nth-child(2)::before { background-image: url("img/pizza-pepperoni.svg"); }
-.menu-item:nth-child(3)::before { background-image: url("img/pizza-garden-veggie.svg"); }
-.menu-item:nth-child(4)::before { background-image: url("img/pizza-roasted-veg.svg"); }
+/* The pictures follow the roster order in script.js (App.AGENTS): Scout, Builder,
+   Reviewer, Publisher. They are square illustrations with the warm frame color baked
+   in, so they fill the rounded frame edge to edge. */
+.menu-item:nth-child(1)::before { background-image: url("img/agent-scout.webp"); }
+.menu-item:nth-child(2)::before { background-image: url("img/agent-builder.webp"); }
+.menu-item:nth-child(3)::before { background-image: url("img/agent-reviewer.webp"); }
+.menu-item:nth-child(4)::before { background-image: url("img/agent-publisher.webp"); }
 .menu-item p { margin: 4px 0; }
 .item-heading, .item-actions, .cart-line, .total { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
-.item-heading { align-items: baseline; }
-.item-heading h3, .item-heading strong { font-family: var(--display); font-size: 1.3rem; font-weight: 600; }
+.item-heading h3 { font-family: var(--display); font-size: 1.3rem; font-weight: 600; }
 .item-actions { margin-top: 8px; }
+/* The agent's role, as a pill as wide as its words. */
 .dietary {
-  padding: 4px 11px;
+  justify-self: start;
+  width: fit-content;
+  padding: 4px 10px;
   border-radius: 999px;
-  font-size: .82rem;
+  font-size: 12px;
   font-weight: 800;
+  line-height: 1.4;
   color: var(--veg);
   background: var(--ok-bg);
 }
+/* The agent's status, as a small badge with a dot: ready in green, busy in amber. */
+.agent-status {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.4;
+  color: #1e6b3a;
+  background: #e8f5ec;
+}
+.agent-status::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.agent-status.busy { color: #9a5b13; background: #fdf1df; }
 button, input, select, textarea { font: inherit; }
 button {
   padding: 10px 20px;
@@ -219,8 +256,22 @@ button:disabled {
   box-shadow: var(--shadow);
 }
 .cart-items { list-style: none; margin: 0; padding: 0; }
+/* The empty queue: a small picture over the message, both centred. script.js hides
+   the block once a task is queued. */
+.queue-empty { margin: 4px 0 8px; text-align: center; }
+.queue-empty img { display: block; width: 156px; height: auto; margin: 0 auto 6px; border-radius: 16px; }
+.queue-empty p { margin: 0; }
 .cart-items li { padding: 14px 0; border-bottom: 1px solid var(--line); }
 .cart-line strong { font-weight: 800; }
+/* Agent and priority, then the status badge, wrapping as whole pieces. */
+.task-meta {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px 8px;
+  white-space: nowrap;
+}
 .quantity-controls { display: flex; align-items: center; gap: 12px; margin-top: 10px; }
 /* Round outline buttons for one more or one fewer. */
 .quantity-controls button {
@@ -287,20 +338,25 @@ button:disabled {
 .presets { margin-top: 16px; }
 .presets-label { margin: 0 0 8px; font-weight: 800; }
 .preset-row { display: flex; flex-wrap: wrap; gap: 10px; }
+/* Lighter than the Queue task button: a warm grey outline that turns brick red on
+   hover and focus. */
 .preset-row button {
   padding: 8px 16px;
   font-size: .9rem;
-  color: var(--brand);
-  border-color: var(--brand);
+  color: var(--ink);
+  border-color: var(--line-strong);
   background: var(--surface);
 }
-.preset-row button:hover { color: #fff; }
+.preset-row button:is(:hover, :focus-visible) { color: var(--brand-dark); border-color: var(--brand); background: var(--brand-wash); }
 /* The judges' zero-key scripted run, offered in the intro. */
+/* The button and its hint sit side by side as one centred group: the hint is
+   left-aligned beside the button, at a readable width. */
 .replay-bar {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 12px;
+  justify-content: center;
+  gap: 12px 18px;
   margin-top: 14px;
 }
 .replay-bar button { font-size: 1rem; }
@@ -309,7 +365,7 @@ button:disabled {
   border-color: var(--ok-line);
   background: var(--ok-bg);
 }
-.replay-hint { flex: 1 1 260px; font-size: .9rem; color: var(--muted); }
+.replay-hint { flex: 0 1 440px; max-width: 440px; text-align: left; font-size: .9rem; color: var(--muted); }
 /* The replay bar's auto-confirm switch: a plain inline checkbox, not a form field row. */
 .replay-auto {
   display: inline-flex;
@@ -353,63 +409,152 @@ select {
 }
 textarea { resize: vertical; }
 small { display: block; margin-top: 6px; }
-#place-order { width: 100%; margin-top: 24px; padding: 13px 20px; }
+/* The forms' buttons keep the same distance from the field above them as the fields
+   keep from each other. */
+#task-form > button[type="submit"] { margin-top: 18px; }
+/* Demo dispatch: the name field and its button share one row, the field at a readable
+   width, and a muted line under them says why the button waits. */
+#jobs { margin-top: 32px; }
+#job-form {
+  display: grid;
+  grid-template-columns: minmax(0, 560px) auto;
+  justify-content: start;
+  align-items: center;
+  column-gap: 14px;
+}
+#job-form > label, #job-form > .job-hint { grid-column: 1 / -1; }
+#job-form > label { margin-top: 0; }
+.job-hint { margin: 10px 0 0; font-size: .85rem; color: var(--muted); }
+/* While the queue is empty the button is a quiet outline, clearly not the next step. */
+#submit-job:disabled {
+  color: #a39a8e;
+  border-color: var(--line);
+  background: var(--paper-deep);
+  cursor: not-allowed;
+}
 .visit { margin-top: 48px; }
+.visit p { max-width: 68ch; }
+/* A white card with a green edge: the picture's own beige would clash with a green fill. */
 .confirmation {
-  margin-top: 32px;
-  padding: 24px;
+  margin-top: 28px;
+  padding: 24px 28px;
   border: 1px solid var(--ok-line);
+  border-left: 5px solid var(--ok-ink);
   border-radius: 22px;
-  background: var(--ok-bg);
+  background: var(--surface);
+  box-shadow: var(--shadow);
   overflow-wrap: anywhere;
 }
 .confirmation h2 { color: var(--ok-ink); }
+.confirmation > :last-child { margin-bottom: 0; }
+/* The receipt opens with the fleet cheering the dispatch: picture on the left, words on
+   the right; stacked on narrow screens. */
+.receipt-art {
+  display: block;
+  width: 100%;
+  max-width: 420px;
+  height: auto;
+  margin-bottom: 8px;
+  border-radius: 18px;
+}
+@media (min-width: 721px) {
+  .confirmation {
+    display: grid;
+    grid-template-columns: 300px minmax(0, 1fr);
+    column-gap: 28px;
+    row-gap: 10px;
+    align-content: center;
+  }
+  /* Grid items keep both margins, so the gap does the spacing. */
+  .confirmation > * { grid-column: 2; margin-block: 0; }
+  .confirmation > .receipt-art { grid-column: 1; grid-row: 1 / span 4; align-self: center; margin: 0; }
+}
 footer {
-  margin-top: 56px;
+  margin-top: 36px;
   color: var(--muted);
   font-size: .9rem;
   border-top: 1px solid var(--line);
 }
+footer a { text-underline-offset: 3px; }
 .visually-hidden { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 [hidden] { display: none !important; }
 @media (max-width: 720px) {
   main, footer { padding: 16px; }
-  header { flex-direction: column; align-items: start; gap: 12px; padding: 14px 16px; }
-  nav a { padding: 6px 12px; }
+  /* One row on a phone: the brand, then Spec and Ask the fleet. The section links are
+     dropped, as the page is one short scroll. */
+  header { gap: 8px; min-height: 58px; padding: 9px 16px; }
+  .brand { gap: 8px; font-size: 1.1rem; white-space: nowrap; }
+  .brand::before { width: 26px; height: 26px; }
+  nav { flex: none; flex-wrap: nowrap; gap: 6px; font-size: .95rem; }
+  nav .nav-anchor { display: none; }
+  nav a, nav .spec-link { padding: 6px 12px; white-space: nowrap; }
+  /* Spec keeps its outline as the drawer cue; the icon would push the row too wide. */
+  nav .spec-link { padding: 5px 12px; }
+  nav .spec-link::before { display: none; }
+  nav a[href$="#assistant"] { margin-left: 0; padding-inline: 13px; }
   .ordering-layout { grid-template-columns: 1fr; gap: 24px; }
-  .intro { padding: 24px 0; }
+  .intro { padding: 20px 0 32px; }
+  /* The button and its hint stack on one centred axis, like the text above. */
+  .replay-bar { flex-direction: column; }
+  .replay-hint { flex: none; text-align: center; }
   .cart { padding: 20px; }
-  /* A smaller picture leaves room for the pizza's name and price. */
+  #jobs, .confirmation { margin-top: 24px; }
+  #job-form { grid-template-columns: minmax(0, 1fr); }
+  #job-form > button { justify-self: start; margin-top: 16px; }
+  .queue-empty img { width: 120px; }
+}
+/* The smallest phones: a smaller brand and nav keep the header on one row. */
+@media (max-width: 380px) {
+  header { padding-inline: 12px; }
+  .brand { gap: 6px; font-size: 1rem; }
+  .brand::before { width: 24px; height: 24px; }
+  nav { gap: 4px; font-size: .88rem; }
+  nav .spec-link { padding-inline: 9px; }
+  nav a[href$="#assistant"] { padding-inline: 11px; }
+  /* A smaller picture leaves room for the agent's name and status. */
   .menu-item { grid-template-columns: 72px minmax(0, 1fr); column-gap: 14px; }
   .menu-item::before { width: 72px; }
 }
 
 /* Assistant layout, from the agentify-website skill, in the site's colors. The chat
-   has no box: it grows with the page, and its message box sticks to the bottom of the
-   screen while the chat is in view. chat-follow.js scrolls to each new message. */
+   sits in a white card like the page's other panels. It grows with its messages, with
+   the message box right under the last one, so nothing ever covers a message.
+   chat-follow.js scrolls the page to keep the message box in view as replies arrive. */
 .assistant { margin-top: 64px; }
 .assistant-note { color: var(--muted); font-size: .92rem; }
-#assistant-status {
-  display: inline-block;
-  padding: 6px 14px;
+.assistant-card {
+  margin-top: 24px;
+  padding: 16px 24px 4px;
   border: 1px solid var(--line);
-  border-radius: 16px;
+  border-radius: 20px;
   background: var(--surface);
-  font-size: .9rem;
-  font-weight: 700;
-  color: var(--ink-soft);
+  box-shadow: var(--shadow);
 }
+/* The connection line is the card's quiet first line, above the assistant's name.
+   site.js and replay.js write its words. */
+#assistant-status {
+  margin: 0 0 12px;
+  font-size: .85rem;
+  font-weight: 600;
+  color: var(--muted);
+}
+/* Plain "connected" repeats the header's badge, so it is kept for screen readers only.
+   Messages that ask something of the visitor (a key, Replay on) stay visible. */
+#assistant-status.status-quiet { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
 /* The runtime reads these variables for its chat, settings and agent panels.
    White text sits on --ns-primary (the Send and settings buttons) and on --ns-accent
    (Send while a turn is steered), so both keep at least 4.5:1 contrast with white.
    The visitor's messages use the ink. */
+/* The manifest's theme color reaches the runtime as an inline --ns-primary on
+   #agent-app. !important keeps the chat's main buttons in the site's brick red, like
+   every other main button on the page. */
 #agent-app {
   --ns-font: var(--text);
-  --ns-bg: var(--paper);
+  --ns-bg: var(--surface);
   --ns-fg: var(--ink);
-  --ns-primary: var(--brand);
-  --ns-accent: var(--brand-dark);
+  --ns-primary: var(--brand) !important;
+  --ns-accent: var(--brand-dark) !important;
   --ns-border: var(--line);
   --ns-panelbg: var(--surface);
   --ns-msgbg: var(--surface);
@@ -417,7 +562,6 @@ footer {
   --ns-user-bg: var(--ink);
   --ns-user-fg: #fff;
   --ns-radius: 18px;
-  margin-top: 24px;
 }
 
 /* Header: the site's mark, the assistant's name and the model badge, as pills. */
@@ -523,13 +667,20 @@ footer {
 #agent-app .assistant-settings[open] > summary { color: #fff; border-color: var(--ink); background: var(--ink); }
 #agent-app .assistant-settings[open] > summary::after { margin-top: 3px; transform: rotate(-135deg); }
 #agent-app .assistant-settings > summary:hover { border-color: var(--muted); }
+#agent-app .assistant-settings [data-ns-slot="settings"] :is(input, select, textarea) { max-width: 520px; }
 #agent-app .assistant-settings [data-ns-slot="settings"] {
-  margin-top: 10px;
+  margin-top: 12px;
   padding: 18px;
   border: 1px solid var(--line);
-  border-radius: 22px;
-  background: var(--surface);
-  box-shadow: var(--shadow);
+  border-radius: 18px;
+  background: var(--paper);
+}
+/* Where the browser can lay out the disclosure's parts on their own, the pill stays on
+   the agents' row when it opens, and only the panel takes a row of its own. */
+@supports selector(::details-content) {
+  #agent-app.ns-composed-app .assistant-settings { display: contents; }
+  #agent-app .assistant-settings > summary { flex: none; margin-left: auto; }
+  #agent-app .assistant-settings[open]::details-content { display: block; flex-basis: 100%; min-width: 0; }
 }
 
 /* Agents working for you, as one row of pills. */
@@ -594,37 +745,36 @@ footer {
    nothing has been sent. Hide it until the visitor answers. */
 #agent-app .ns-msgs:has(.ns-consent-actions) > .ns-turn-status { display: none; }
 
-/* The message box is a pill with its buttons inside, and it sticks to the bottom of
-   the screen. The fade above it lets messages pass softly behind it. */
+/* The message box is a pill with its buttons inside, right under the last message.
+   It stays in the flow, so it never covers the messages above it. */
 #agent-app .ns-inputbar {
-  position: sticky;
-  bottom: 0;
-  z-index: 5;
+  position: relative;
   isolation: isolate;
   flex-wrap: nowrap;
   align-items: center;
   gap: 8px;
-  padding: 24px 6px 20px 22px;
+  margin: 8px 0 18px;
+  padding: 6px 6px 6px 22px;
   border: 0;
-  background: linear-gradient(to top, var(--paper) 72%, transparent);
+  background: transparent;
 }
-/* The pill is drawn behind the input and buttons, inside the fade. */
+/* The pill is drawn behind the input and buttons. */
 #agent-app .ns-inputbar::before {
   content: "";
   position: absolute;
-  inset: 18px 0 14px;
+  inset: 0;
   z-index: -1;
   border: 1.5px solid var(--line-strong);
   border-radius: 999px;
   background: var(--surface);
-  box-shadow: var(--shadow);
+  box-shadow: 0 4px 14px rgba(77, 63, 51, .07);
   transition: border-color .15s, box-shadow .15s;
 }
 #agent-app .ns-inputbar:focus-within::before { border-color: var(--brand); }
 /* The pill shows the keyboard focus, as the input itself has no border. */
 #agent-app .ns-inputbar:has(.ns-input:focus-visible)::before { outline: 3px solid var(--focus); outline-offset: 2px; }
 #agent-app .ns-inputbar[data-turn-active="true"]::before {
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--brand) 18%, transparent), var(--shadow);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--brand) 18%, transparent), 0 4px 14px rgba(77, 63, 51, .07);
 }
 #agent-app .ns-inputbar .ns-input {
   flex: 1 1 auto;
@@ -645,7 +795,11 @@ footer {
   border: 1.5px solid var(--line) !important;
   background: var(--surface) !important;
 }
-#agent-app #ns-newchat:hover { background: var(--paper-deep) !important; }
+#agent-app #ns-newchat:hover {
+  color: var(--brand-dark) !important;
+  border-color: var(--brand) !important;
+  background: var(--brand-wash) !important;
+}
 
 /* Chat forms and choices */
 #agent-app .ns-widget { padding: 16px; border: 1px solid var(--line); border-radius: 18px; background: var(--surface); }
@@ -704,8 +858,9 @@ footer {
   border-radius: 999px;
   font-size: 14px;
   font-weight: 800;
-  background: var(--ink);
+  background: var(--brand);
 }
+#agent-app .ns-consent-actions button:is([data-d="allow"], [data-d="open"]):hover { background: var(--brand-dark); }
 #agent-app .ns-consent-actions button:not([data-d="allow"], [data-d="open"]) {
   color: var(--ink);
   border: 1.5px solid var(--line-strong);
@@ -732,7 +887,20 @@ footer {
 #agent-app .ns-settings-body select { padding-right: 36px; }
 #agent-app .ns-settings-body button { padding: 9px 18px; border-radius: 999px; font-weight: 800; }
 #agent-app .ns-settings-body button.ghost { color: var(--ink); border: 1.5px solid var(--line-strong); background: var(--surface); }
-#agent-app .ns-key-help { padding: 14px 16px; border: 1px solid var(--line); border-radius: 16px; background: var(--paper); }
+/* One solid button in the settings, Save and start. The two Connect buttons are the
+   other ways in, so they take the secondary outline. */
+#agent-app .ns-settings-body :is(#ns-connect-otari, #ns-connect-openrouter) {
+  color: var(--ink);
+  border: 1.5px solid var(--line-strong);
+  background: var(--surface);
+}
+#agent-app .ns-settings-body :is(#ns-connect-otari, #ns-connect-openrouter, button.ghost):hover {
+  color: var(--brand-dark);
+  border-color: var(--brand);
+  background: var(--brand-wash);
+}
+#agent-app .ns-key-help { background: var(--surface); }
+#agent-app .ns-key-help { padding: 14px 16px; border: 1px solid var(--line); border-radius: 16px; }
 #agent-app .ns-key-providers a { padding: 8px 12px; border-color: var(--line-strong); border-radius: 12px; }
 #agent-app .ns-key-providers a:hover { border-color: var(--brand); }
 #agent-app .ns-hint.warn { color: #8a4b08; }
@@ -792,16 +960,30 @@ body > dialog::backdrop { background: rgba(42, 33, 28, .55); }
 body > dialog h2 { margin: 0 0 8px; font: 600 1.5rem / 1.2 var(--display); }
 /* A right margin keeps wrapped buttons lined up on the left. */
 body > dialog button { margin: 18px 8px 0 0; }
-/* The confirming button is dark ink and the other is a plain outline, so the two
-   choices do not look the same. */
-body > dialog > button:first-of-type { background: var(--ink); }
-body > dialog > button:first-of-type:hover { background: #000; }
-body > dialog > button:last-of-type:not(:first-of-type) {
+/* The confirming button is the site's brick-red main button and the other is a plain
+   outline, so the two choices do not look the same. */
+body > dialog > button:last-of-type:not(:first-of-type),
+.assistant-review .assistant-decline {
   color: var(--ink);
   border-color: var(--line-strong);
   background: var(--surface);
 }
-body > dialog > button:last-of-type:not(:first-of-type):hover { background: var(--paper-deep); }
+body > dialog > button:last-of-type:not(:first-of-type):hover,
+.assistant-review .assistant-decline:hover {
+  color: var(--brand-dark);
+  border-color: var(--brand);
+  background: var(--brand-wash);
+}
+/* site.js's dialog puts its two buttons in one row on the right: the way out, then
+   the confirming button. */
+.assistant-review .assistant-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 10px 12px;
+  margin-top: 20px;
+}
+.assistant-review .assistant-actions button { margin: 0; }
 body > dialog pre {
   padding: 12px 14px;
   white-space: pre-wrap;
@@ -820,23 +1002,33 @@ body > dialog:not(.assistant-review) {
 /* site.js's dialog: the details in two columns on a soft panel. */
 .assistant-review dl {
   display: grid;
-  grid-template-columns: fit-content(40%) 1fr;
-  gap: 8px 16px;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 8px 22px;
   margin: 16px 0;
   padding: 14px 16px;
   border-radius: 14px;
   background: var(--paper);
 }
-.assistant-review dt { font-weight: 700; color: var(--muted); }
+.assistant-review dt { font-weight: 700; color: var(--muted); white-space: nowrap; }
 .assistant-review dd { margin: 0; font-weight: 700; overflow-wrap: anywhere; }
 .assistant-review details { margin: 12px 0; font-size: .9rem; color: var(--muted); }
 .assistant-review summary { font-weight: 700; cursor: pointer; }
 
 @media (max-width: 760px) {
+  .assistant-card { padding: 14px 16px 2px; }
+  /* The header's badges line up on the left under the name, instead of zig-zagging. */
+  #agent-app .ns-title { flex-basis: 100%; }
+  #agent-app .ns-llmbadge { margin-left: 0; }
+  #agent-app .assistant-settings > summary { margin-left: 0; }
+  #agent-app .assistant-settings { margin-left: 0; }
   #agent-app .ns-msgs { padding-left: 40px; }
   #agent-app .ns-msg.bot:not(.ns-turn-status, .ns-consent, .ns-linker)::before { left: -40px; width: 28px; height: 28px; }
-  #agent-app .ns-inputbar { gap: 6px; padding-left: 18px; }
-  #agent-app .ns-inputbar button { padding: 10px 14px; }
+  /* The input keeps the whole first row; Send and New chat go to a row of their own
+     under it, on the right. The pill is drawn around the input row only. */
+  #agent-app .ns-inputbar { flex-wrap: wrap; justify-content: flex-end; row-gap: 10px; padding: 0; }
+  #agent-app .ns-inputbar::before { bottom: auto; height: 50px; }
+  #agent-app .ns-inputbar .ns-input { flex: 1 1 100%; height: 50px; padding: 0 20px; }
+  #agent-app .ns-inputbar button { padding: 10px 18px; }
   #agent-app[data-dev="true"] .ns-dev { grid-template-columns: 1fr; }
   /* On a phone, each detail goes under its label, so a long address is not split. */
   .assistant-review dl { grid-template-columns: 1fr; gap: 0; }
@@ -844,18 +1036,29 @@ body > dialog:not(.assistant-review) {
 }
 
 /* ===== Spec Inspector drawer (inspector.js) ===== */
-/* The nav's Spec entry is a button, so give it the nav links' pill look. */
+/* The nav's Spec entry opens a drawer rather than jumping down the page, so it takes a
+   light outline and a small panel icon, unlike the anchor links beside it. */
 nav .spec-link {
-  padding: 7px 14px;
-  border: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 13px;
+  border: 1px solid var(--line-strong);
   border-radius: 999px;
   font: inherit;
   font-weight: 700;
   color: var(--ink-soft);
-  background: none;
+  background: var(--surface);
   cursor: pointer;
 }
-nav .spec-link:hover { color: var(--ink); background: var(--paper-deep); }
+nav .spec-link::before {
+  content: "";
+  flex: none;
+  width: 14px;
+  height: 14px;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect x='1.5' y='2.5' width='13' height='11' rx='2' fill='none' stroke='%234d3f33' stroke-width='1.5'/%3E%3Cpath d='M9.5 3v10' stroke='%234d3f33' stroke-width='1.5'/%3E%3Cpath d='M10 3h3a1 1 0 0 1 1 1v8a1 1 0 0 1-1 1h-3z' fill='%234d3f33' opacity='.35'/%3E%3C/svg%3E") center / contain no-repeat;
+}
+nav .spec-link:hover { color: var(--ink); border-color: var(--muted); background: var(--paper-deep); }
 /* The footer's sentence points at the same drawer. */
 .spec-footer-note { margin: 6px 0 0; font-size: .85rem; color: var(--muted); }
 .spec-footer-note .spec-link {
@@ -865,7 +1068,7 @@ nav .spec-link:hover { color: var(--ink); background: var(--paper-deep); }
   font-weight: 700;
   color: var(--brand);
   text-decoration: underline;
-  text-underline-offset: 4px;
+  text-underline-offset: 3px;
   text-decoration-thickness: 1.5px;
   background: none;
   cursor: pointer;
@@ -894,7 +1097,8 @@ nav .spec-link:hover { color: var(--ink); background: var(--paper-deep); }
   width: min(600px, 100%);
   background: var(--surface);
   border-left: 1px solid var(--line-strong);
-  box-shadow: var(--shadow-lift);
+  /* A soft shadow along the left edge lifts the drawer off the dimmed page. */
+  box-shadow: -8px 0 32px rgba(36, 31, 27, .14);
   transform: translateX(102%);
   transition: transform .25s ease;
 }
@@ -940,6 +1144,34 @@ nav .spec-link:hover { color: var(--ink); background: var(--paper-deep); }
   color: var(--brand-dark);
 }
 .spec-file p { margin: 0 0 10px; font-size: .92rem; color: var(--muted); }
+/* A file's title with its Copy and Download buttons on the right. A section with two
+   files gives each its own small row with the file name. */
+.spec-file-head, .spec-file-sub {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 12px;
+}
+.spec-file-head { margin: 0 0 4px; }
+.spec-file-head h3 { margin: 0; }
+.spec-file-sub { margin: 14px 0 6px; }
+.spec-file-name { font: 600 .82rem / 1.4 var(--mono); color: var(--ink-soft); overflow-wrap: anywhere; }
+.spec-file-tools { display: flex; gap: 6px; }
+.spec-tool {
+  min-width: 0;
+  height: 28px;
+  padding: 0 12px;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1;
+  color: var(--ink);
+  border: 1px solid var(--line-strong);
+  background: var(--surface);
+}
+.spec-tool:hover:not(:disabled) { color: var(--brand-dark); border-color: var(--brand); background: var(--brand-wash); }
+.spec-tool.done, .spec-tool.done:hover { color: var(--ok-ink); border-color: var(--ok-line); background: var(--ok-bg); }
+.spec-tool:disabled { color: var(--muted); border-color: var(--line); background: var(--paper); cursor: default; }
 .spec-file pre {
   margin: 0 0 10px;
   padding: 12px 14px;
@@ -953,6 +1185,19 @@ nav .spec-link:hover { color: var(--ink); background: var(--paper-deep); }
   border: 1px solid var(--line);
   border-radius: 14px;
   background: var(--paper);
+}
+/* A soft fade along the bottom of a long file says there is more to scroll. It sticks
+   to the bottom of the box while scrolling and rests in the box's own padding at the
+   end, so the last line is never covered. On a short file it fades paper into paper. */
+.spec-file pre::after {
+  content: "";
+  display: block;
+  position: sticky;
+  bottom: -12px;
+  height: 24px;
+  margin: 0 -14px -12px;
+  background: linear-gradient(rgba(251, 246, 239, 0), var(--paper) 85%);
+  pointer-events: none;
 }
 @media (prefers-reduced-motion: reduce) {
   .spec-overlay, .spec-drawer { transition: none; }

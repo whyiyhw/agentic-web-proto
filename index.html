@@ -15,7 +15,7 @@
   <body>
     <header>
       <a class="brand" href="#">OPC Fleet <span>Studio</span></a>
-      <nav aria-label="Main navigation"><a href="#fleet">Fleet</a><a href="#tasks">Task queue</a><a href="#about">About</a><button type="button" class="spec-link" data-spec-open>Spec</button><a href="#assistant">Ask the fleet</a></nav>
+      <nav aria-label="Main navigation"><a class="nav-anchor" href="#fleet">Fleet</a><a class="nav-anchor" href="#tasks">Task queue</a><a class="nav-anchor" href="#about">About</a><button type="button" class="spec-link" data-spec-open aria-haspopup="dialog">Spec</button><a href="#assistant">Ask the fleet</a></nav>
     </header>
     <main>
       <section class="intro" aria-labelledby="welcome">
@@ -35,7 +35,10 @@
         </section>
         <section id="tasks" class="cart" aria-labelledby="tasks-heading">
           <h2 id="tasks-heading">Task queue</h2>
-          <p id="empty-queue">The queue is empty. Queue a task to get started.</p>
+          <div id="queue-empty-state" class="queue-empty">
+            <img src="img/empty-queue.webp" alt="" width="560" height="489" loading="lazy">
+            <p id="empty-queue">The queue is empty. Queue a task to get started.</p>
+          </div>
           <ul id="task-items" class="cart-items"></ul>
           <p id="workflow-note" class="demo-note">Tasks flow queued → running → review → done. The reviewer approves finished work or sends it back to running with feedback. Submitting a demo job dispatches the whole queue in one receipt.</p>
           <form id="task-form">
@@ -71,9 +74,11 @@
           <label for="job-name">Demo job name</label>
           <input id="job-name" name="jobName" required maxlength="80" placeholder="Such as: December shipping week">
           <button id="submit-job" type="submit" disabled>Submit demo job</button>
+          <p id="job-hint" class="job-hint">Queue at least one task to dispatch.</p>
         </form>
       </section>
       <section id="confirmation" class="confirmation" aria-labelledby="confirmation-heading" tabindex="-1" hidden>
+        <img class="receipt-art" src="img/dispatched.webp" alt="" width="960" height="462" loading="lazy">
         <p class="eyebrow">Dispatched</p>
         <h2 id="confirmation-heading">Demo job received!</h2>
         <p id="job-summary"></p>
@@ -90,17 +95,19 @@
         <h2 id="assistant-heading">Ask the fleet</h2>
         <p>Ask what each agent does, queue tasks for them, move them along the review loop, ask the reviewer to check finished work or submit a demo dispatch job — the assistant does all of it with you, right on this page.</p>
         <p class="assistant-note">Without a key, your messages and this page's data go to DeepSeek (deepseek-flash) through this site's proxy, which pays for them. With your own key, they go to the provider you choose in the settings below. You confirm anything that cannot be undone before it happens.</p>
-        <p id="assistant-status" role="status">Connecting the assistant… If this message stays, the assistant could not load. You can still use the page directly.</p>
-        <div id="agent-app">
-          <div data-ns-slot="header"></div>
-          <div class="assistant-tools">
-            <div data-ns-slot="agents"></div>
-            <details class="assistant-settings">
-              <summary>⚙ AI model settings</summary>
-              <div data-ns-slot="settings"></div>
-            </details>
+        <div class="assistant-card">
+          <p id="assistant-status" role="status">Connecting the assistant… If this message stays, the assistant could not load. You can still use the page directly.</p>
+          <div id="agent-app">
+            <div data-ns-slot="header"></div>
+            <div class="assistant-tools">
+              <div data-ns-slot="agents"></div>
+              <details class="assistant-settings">
+                <summary>⚙ AI model settings</summary>
+                <div data-ns-slot="settings"></div>
+              </details>
+            </div>
+            <div data-ns-slot="chat"></div>
           </div>
-          <div data-ns-slot="chat"></div>
         </div>
       </section>
     </main>

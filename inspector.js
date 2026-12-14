@@ -45,6 +45,11 @@ export class SpecInspector {
    * fetch is not remembered, so the next open tries again.
    */
   static loaded = new Map();
+  /**
+   * The drawer's hidden status line, which tells screen readers a file was copied or
+   * downloaded. Set by addFileTools().
+   */
+  static toolStatus = null;
 
   /**
    * Find the drawer and wire its triggers, close button, backdrop and keys.
@@ -65,7 +70,156 @@ export class SpecInspector {
     }
     SpecInspector.overlay.addEventListener("click", SpecInspector.close.bind(null));
     document.addEventListener("keydown", SpecInspector.onKeydown);
+    SpecInspector.addFileTools();
     return true;
+  }
+
+  /**
+   * Give every file in the drawer a Copy and a Download button. A section with one file
+   * gets them beside its title; a section with several gets a small row per file, with
+   * the file's name. The buttons stay disabled until their file has loaded, and the
+   * drawer's Tab trap picks them up like any other button.
+   */
+  static addFileTools() {
+    const status = document.createElement("p");
+    status.className = "visually-hidden";
+    status.setAttribute("role", "status");
+    SpecInspector.drawer.querySelector(".spec-body")?.append(status);
+    SpecInspector.toolStatus = status;
+    for (const section of SpecInspector.drawer.querySelectorAll(".spec-file")) {
+      const pres = [...section.querySelectorAll("pre[data-spec-file]")];
+      const title = section.querySelector("h3");
+      if (pres.length === 1 && title) {
+        const head = document.createElement("div");
+        head.className = "spec-file-head";
+        title.before(head);
+        head.append(title, SpecInspector.fileTools(pres[0].dataset.specFile));
+        continue;
+      }
+      for (const pre of pres) {
+        const row = document.createElement("div");
+        row.className = "spec-file-sub";
+        const name = document.createElement("span");
+        name.className = "spec-file-name";
+        name.textContent = pre.dataset.specFile;
+        row.append(name, SpecInspector.fileTools(pre.dataset.specFile));
+        pre.before(row);
+      }
+    }
+  }
+
+  /**
+   * Build the Copy and Download buttons for one file. Each button's visible word is
+   * followed by the file name for screen readers, so the two pairs of buttons in a
+   * section are told apart.
+   *
+   * :param path: The file's path relative to this page.
+   * :return: The element holding both buttons.
+   */
+  static fileTools(path) {
+    const tools = document.createElement("div");
+    tools.className = "spec-file-tools";
+    for (const [word, run] of [["Copy", SpecInspector.copy], ["Download", SpecInspector.download]]) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "spec-tool";
+      button.dataset.specTool = path;
+      button.disabled = true;
+      const label = document.createElement("span");
+      label.className = "spec-tool-label";
+      label.textContent = word;
+      const name = document.createElement("span");
+      name.className = "visually-hidden";
+      name.textContent = ` ${path}`;
+      button.append(label, name);
+      button.addEventListener("click", run.bind(null, path, button));
+      tools.append(button);
+    }
+    return tools;
+  }
+
+  /**
+   * Turn one file's Copy and Download buttons on once its text has loaded.
+   *
+   * :param path: The file's path relative to this page.
+   */
+  static enableTools(path) {
+    for (const button of SpecInspector.drawer.querySelectorAll("button[data-spec-tool]")) {
+      if (button.dataset.specTool === path) {
+        button.disabled = false;
+      }
+    }
+  }
+
+  /**
+   * Copy one file's fetched text to the clipboard, and say so on the button for a moment.
+   *
+   * :param path: The file's path relative to this page.
+   * :param button: The Copy button that was pressed.
+   */
+  static async copy(path, button) {
+    const text = SpecInspector.loaded.get(path);
+    if (text === undefined) {
+      return;
+    }
+    let copied = true;
+    try {
+      await navigator.clipboard.writeText(text);
+    } catch (error) {
+      copied = false;
+      console.error(`Could not copy ${path}`, error);
+    }
+    SpecInspector.flash(button, copied ? "Copied" : "Copy failed", "Copy",
+      copied ? `Copied ${path} to the clipboard.` : `Could not copy ${path}. Select the text and copy it instead.`);
+  }
+
+  /**
+   * Save one file's fetched text under its own file name. No new request is made: the
+   * download is built from the text the drawer already shows.
+   *
+   * :param path: The file's path relative to this page.
+   * :param button: The Download button that was pressed.
+   */
+  static download(path, button) {
+    const text = SpecInspector.loaded.get(path);
+    if (text === undefined) {
+      return;
+    }
+    const name = path.split("/").pop();
+    const type = name.endsWith(".json") ? "application/json" : "text/plain";
+    const url = URL.createObjectURL(new Blob([text], { type: `${type};charset=utf-8` }));
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = name;
+    link.hidden = true;
+    document.body.append(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    SpecInspector.flash(button, "Saved", "Download", `Downloaded ${name}.`);
+  }
+
+  /**
+   * Show a short result word on a tool button, then put its own word back, and tell
+   * screen readers through the drawer's status line.
+   *
+   * :param button: The tool button.
+   * :param word: The result word, such as "Copied".
+   * :param restore: The button's own word.
+   * :param message: The sentence for the status line.
+   */
+  static flash(button, word, restore, message) {
+    const label = button.querySelector(".spec-tool-label");
+    label.textContent = word;
+    button.classList.add("done");
+    clearTimeout(button.flashTimer);
+    button.flashTimer = setTimeout(() => {
+      label.textContent = restore;
+      button.classList.remove("done");
+    }, 1600);
+    if (SpecInspector.toolStatus) {
+      SpecInspector.toolStatus.textContent = message;
+    }
   }
 
   /**
@@ -193,6 +347,7 @@ export class SpecInspector {
       const cached = SpecInspector.loaded.get(path);
       if (cached !== undefined) {
         pre.textContent = cached;
+        SpecInspector.enableTools(path);
         continue;
       }
       SpecInspector.fetchFile(pre, path);
@@ -216,6 +371,7 @@ export class SpecInspector {
       const text = await response.text();
       SpecInspector.loaded.set(path, text);
       pre.textContent = text;
+      SpecInspector.enableTools(path);
     } catch (error) {
       console.error(`Could not load ${path} for the Spec Inspector`, error);
       pre.textContent = `${path}: ${SpecInspector.LOAD_FAILED}`;
