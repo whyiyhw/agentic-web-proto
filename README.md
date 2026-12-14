@@ -106,7 +106,11 @@ site.
 - `get_hiring_state` returns each contractor's budget and `blocked_this_turn`, the calls
   the page blocked during the current visitor message. The runtime tells the model only
   that the visitor declined, so the front desk reads this to tell a used-up budget from a
-  decline.
+  decline. Its rules also explain the runtime's other non-answers: "The user did not link"
+  (the position is vacant: hire on the board), "Skipped" (the runtime's own limit, such as
+  one call per partner per visitor message: ask again in a new message) and "Error from"
+  (the partner's site failed). For that limit it sends the Reviewer one card per message
+  and verifies every card from the page.
 - Demo Replay uses no budget. Checking a verdict from the page (below) is not a call to
   the site's agent and uses no budget.
 
@@ -198,6 +202,9 @@ fire the site in a position. The risk the warning names is closed in `site.js`:
 - only the hiring board binds a slot, after an interview;
 - `engine.onLinkRequired` always returns `null`. The chat never asks for a URL, including
   when a hired site's own slot (Rayo's `chosen_agent`) calls back;
+- the runtime describes each slot to the model as "If it is not linked yet, ask the
+  developer for its nsDeploy site URL". The front desk's rules override that: never ask
+  anyone for a URL, and send the visitor to the hiring board for a vacant position;
 - firing a site removes its origin from the runtime's allowed peers;
 - every call still needs the visitor's consent on a card.
 
