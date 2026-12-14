@@ -182,14 +182,14 @@ p { margin: 12px 0; text-wrap: pretty; }
 }
 .menu-item > * { grid-column: 2; }
 /* Each picture goes with its agent's id in script.js (App.AGENTS). The Recruiter uses
-   the radar picture (agent-scout.webp); the front desk uses the site's org-chart mark.
+   the radar picture; the front desk uses the site's org-chart mark.
    The pictures are square illustrations with the warm frame color baked in, so they
    fill the rounded frame edge to edge. */
 .menu-item[data-agent="frontdesk"]::before { background-image: url("favicon.svg"); background-size: 58%; }
 .menu-item[data-agent="builder"]::before { background-image: url("img/agent-builder.webp"); }
 .menu-item[data-agent="publisher"]::before { background-image: url("img/agent-publisher.webp"); }
 .menu-item[data-agent="reviewer"]::before { background-image: url("img/agent-reviewer.webp"); }
-.menu-item[data-agent="recruiter"]::before { background-image: url("img/agent-scout.webp"); }
+.menu-item[data-agent="recruiter"]::before { background-image: url("img/agent-recruiter.webp"); }
 /* The roster's two groups: this site's agents, then the hired positions. */
 .roster-group {
   margin: 8px 0 -4px;
