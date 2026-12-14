@@ -378,6 +378,17 @@ button:disabled {
   background: var(--ok-bg);
 }
 .replay-hint { flex: 0 1 440px; max-width: 440px; text-align: left; font-size: .9rem; color: var(--muted); }
+/* After a run: the Recruiter branch needs a real model; its button fills the chat box. */
+.replay-next { flex: 1 0 100%; margin: 0; text-align: center; font-size: .9rem; color: var(--muted); }
+.replay-next button {
+  margin-left: 8px;
+  padding: 6px 14px;
+  font-size: .9rem;
+  color: var(--ink);
+  border-color: var(--line-strong);
+  background: var(--surface);
+}
+.replay-next button:is(:hover, :focus-visible) { color: var(--brand-dark); border-color: var(--brand); background: var(--brand-wash); }
 /* The replay bar's auto-confirm switch: a plain inline checkbox, not a form field row. */
 .replay-auto {
   display: inline-flex;
