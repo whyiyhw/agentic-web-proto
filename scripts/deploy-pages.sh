@@ -4,7 +4,7 @@
 # record and certificate for the custom domain itself.
 #
 # Only what the browser needs is uploaded: the bundle and its config are built in a temp dir
-# outside the repo, so proxy/, scripts/, README and git files can never be published.
+# outside the repo, so proxy/, scripts/, tests/, README and git files can never be published.
 # Usage: scripts/deploy-pages.sh [--dry-run]
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
@@ -14,7 +14,7 @@ node "$root/scripts/contract-check.mjs" "$root" >/dev/null || { echo "contract-c
 mkdir -p "$work/public"
 rsync -a --exclude '.git*' --exclude '.DS_Store' --exclude '.wrangler' --exclude 'node_modules' \
   --exclude '.assetsignore' --exclude 'wrangler.*' --exclude 'proxy/' --exclude 'scripts/' \
-  --exclude 'README.md' "$root/" "$work/public/"
+  --exclude 'README.md' --exclude 'tests/' "$root/" "$work/public/"
 cat > "$work/wrangler.jsonc" <<'JSON'
 {
   "name": "opc-fleet",
