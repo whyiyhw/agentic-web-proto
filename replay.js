@@ -19,9 +19,11 @@ import { AssistantMount } from "./site.js";
 /**
  * Drives the scripted demo and stands in for the model while it runs.
  *
- * The runtime passes its LLM client to each turn by reference (engine.top.llm), so
- * replacing the client's chat method redirects every agent — the front agent and the
- * internal reviewer alike — to the script. The script's arguments are worked out from
+ * A linked partner network runs on the caller's router but builds its own LLM client,
+ * so patching engine.top.llm alone would let a hired site's calls reach the real
+ * provider. Replay therefore patches chat on the client's prototype, which covers every
+ * client of that class, this site's agents and hired partners alike, and restores it
+ * when Replay stops. The script's arguments are worked out from
  * the tool results as they arrive, so ids and queue versions are always the real ones.
  */
 export class DemoReplay {
@@ -61,9 +63,11 @@ export class DemoReplay {
   static busy = false;
 
   /**
-   * The chat method to restore when Replay is turned off.
+   * The chat method to restore when Replay is turned off, and the prototype it was
+   * taken from.
    */
   static originalChat = null;
+  static patchedProto = null;
 
   /**
    * The confirmation hook to restore when Replay is turned off.
@@ -218,11 +222,7 @@ export class DemoReplay {
       return;
     }
     DemoReplay.enabled = false;
-    const client = DemoReplay.engine?.top?.llm;
-    if (client && DemoReplay.originalChat) {
-      client.chat = DemoReplay.originalChat;
-      delete client.replayPatched;
-    }
+    DemoReplay.unpatchModel();
     if (DemoReplay.engine && DemoReplay.originalReview) {
       DemoReplay.engine.onActionConfirm = DemoReplay.originalReview;
       // 清掉引用：下次 turnOn 时 patchConfirm 的防重复守卫靠它判断是否需要
@@ -263,20 +263,44 @@ export class DemoReplay {
   }
 
   /**
-   * Point the runtime's LLM client at the scripted model. The runtime hands each turn
-   * its client by reference, so replacing chat redirects every agent. Done again on
-   * each run, in case the visitor re-applied their settings in between.
+   * Point every LLM client at the scripted model, by replacing chat on the prototype
+   * of the runtime's client. That covers this site's agents and the clients the
+   * runtime builds for linked partner networks, so no call reaches a provider while
+   * Replay is on. Done again on each run, in case the visitor re-applied their
+   * settings and the runtime built a client of another class.
    */
   static patchModel() {
     const client = DemoReplay.engine?.top?.llm;
     if (!client) {
       return;
     }
-    if (!client.replayPatched) {
-      DemoReplay.originalChat = client.chat;
-      client.replayPatched = true;
-      client.chat = (request) => DemoReplay.scriptedChat(request);
+    const proto = Object.getPrototypeOf(client);
+    if (DemoReplay.patchedProto === proto) {
+      return;
     }
+    DemoReplay.unpatchModel();
+    DemoReplay.patchedProto = proto;
+    DemoReplay.originalChat = Object.prototype.hasOwnProperty.call(proto, "chat") ? proto.chat : null;
+    proto.chat = function scriptedChat(request) {
+      return DemoReplay.scriptedChat(request);
+    };
+  }
+
+  /**
+   * Give the real chat method back to the prototype patchModel() replaced it on.
+   */
+  static unpatchModel() {
+    const proto = DemoReplay.patchedProto;
+    if (!proto) {
+      return;
+    }
+    if (DemoReplay.originalChat) {
+      proto.chat = DemoReplay.originalChat;
+    } else {
+      delete proto.chat;
+    }
+    DemoReplay.patchedProto = null;
+    DemoReplay.originalChat = null;
   }
 
   /**
@@ -680,10 +704,15 @@ export class DemoReplay {
    * Tell which agent is calling, from the first line of its instructions.
    *
    * :param request: The runtime's request.
-   * :return: "front", "work_reviewer" or "publisher_agent".
+   * :return: "front", "work_reviewer", "publisher_agent" or "reviewer" (a hired
+   *     reviewer site's agent, known by its name or its review tool).
    */
   static agentOf(request) {
     const system = (request.messages || []).find((m) => m.role === "system")?.content || "";
+    const tools = (request.tools || []).map((tool) => tool.function?.name || tool.name || "");
+    if (system.includes("You are release_reviewer") || tools.includes("website_review_release_card")) {
+      return "reviewer";
+    }
     if (system.includes("You are work_reviewer")) {
       return "work_reviewer";
     }
