@@ -2,36 +2,26 @@
  * worker.js — Cloudflare Worker 版「站点付费 LLM 代理」
  * agentic-web MVP Profile 0.3 · llm_router.publisher_funded
  *
- * 与 server.mjs（Node 版）等价：
- *  - 同名环境变量（wrangler.toml [vars] + wrangler secret，见 README）
- *  - POST <任意前缀>/chat/completions → 注入 key 后转发 <OPC_PROXY_UPSTREAM>/chat/completions
- *  - 访客自带 Authorization 默认透传（不替换，规范要求）；OPC_PROXY_PASSTHROUGH_AUTH=false 时 403 拒绝
+ * 与 server.mjs（Node 版）行为等价，差别只在限流的落点：
+ *  - 同名环境变量（wrangler.toml [vars] + `wrangler secret put OPC_PROXY_KEY`，见 README）
+ *  - POST <任意前缀>/chat/completions → 注入站点 key 后转发 <OPC_PROXY_UPSTREAM>/chat/completions
+ *  - 访客自带 Authorization：Worker 默认 403 拒收（OPC_PROXY_PASSTHROUGH_AUTH 默认 false）。
+ *    这个端点只做 publisher_funded 默认推理：runtime 对 publisher_funded 路由永不发送访客 key
+ *    （engine.js isPublisherFundedRouter），访客带 key 时会改走 byok_router。设为 true 时改为
+ *    原样透传、绝不替换成站点 key（规范 §4 BYOK 转发条款）。
  *  - CORS / OPTIONS 预检 / GET /health / OpenAI 形状错误 JSON / 413 / 429
  *  - SSE 流式透传（Response(upstream.body) 由 workerd 自动流式）
  *
- * ─────────────────────────────────────────────────────────────────────────────
- * ⚠️ 限流的局限（多实例）：
- * 下面的令牌桶与每日计数都是模块级变量，只存在于当前 isolate。Cloudflare 会在
- * 多个数据中心、多个 isolate 实例间负载均衡（cold start 也会产生新实例），
- * 所以实际生效限额 ≈ 配置限额 × 存活 isolate 数——足以挡住失控调用与明显滥用，
- * 但不是精确硬上限。
- *
- * 升级路径（生产建议）：
- *  1) Durable Objects（强一致，推荐）：把每 IP 令牌桶 + 每日计数放进一个 DO，
- *     所有请求经 DO 串行扣减；官方 "Durable Object rate limiter" 模板可直接改用。
- *  2) KV（最终一致，实现简单）：以 `ip/date` 为 key 的计数器 + 过期 48h；
- *     写入有约 60s 的最终一致延迟，适合"止损"而非精确配额。
- *  3) Cloudflare WAF Rate Limiting 规则 / Rate Limiting Binding：
- *     在边缘按 路径+IP 限流，不用改代码。
- * 另外真正兜底的花费上限应在上游（Otari / OpenAI 控制台的 hard limit）再设一层。
- * ─────────────────────────────────────────────────────────────────────────────
+ * 限流：每 IP 令牌桶 + 全站每日上限都放在一个全局 Durable Object（Limiter，SQLite 存储）里
+ * 串行扣减，跨数据中心、跨 isolate 都是同一份计数；每日计数持久化，实例回收不清零。
+ * 只有通过校验、即将发往上游的请求才扣额度（坏请求、被拒请求不计）。
+ * 没绑定 LIMITER 时一律 503，绝不在没有上限的情况下花站点的钱。
+ * 真正兜底的花费上限仍应在上游账号（Otari 控制台）再设一层。
  */
 
-const DEFAULT_UPSTREAM = 'https://api.otari.ai/api/v1';
+import { DurableObject } from 'cloudflare:workers';
 
-/* ---- isolate 内限流状态（局限与升级路径见顶部说明） ---- */
-const buckets = new Map(); // ip -> { tokens, last }
-let daily = { day: '', count: 0 };
+const DEFAULT_UPSTREAM = 'https://api.otari.ai/api/v1';
 
 function utcDay() {
   return new Date().toISOString().slice(0, 10);
@@ -52,35 +42,6 @@ function httpErr(status, publicMessage, type, code) {
   return Object.assign(new Error(publicMessage), { status, publicMessage, type, code });
 }
 
-function takeToken(ip, ratePerMin) {
-  if (ratePerMin <= 0) return true; // <=0 = 关闭每 IP 限流
-  const now = Date.now();
-  let b = buckets.get(ip);
-  if (!b) {
-    b = { tokens: ratePerMin, last: now }; // 桶容量 = 每分钟速率，允许等量突发
-    buckets.set(ip, b);
-    if (buckets.size > 10_000) sweepBuckets(now);
-  }
-  const elapsedMin = (now - b.last) / 60_000;
-  if (elapsedMin > 0) {
-    b.tokens = Math.min(ratePerMin, b.tokens + elapsedMin * ratePerMin);
-    b.last = now;
-  }
-  if (b.tokens < 1) return false;
-  b.tokens -= 1;
-  return true;
-}
-function sweepBuckets(now) {
-  for (const [ip, b] of buckets) if (now - b.last > 15 * 60_000) buckets.delete(ip);
-}
-function takeDaily(dailyCap) {
-  if (dailyCap <= 0) return true; // <=0 = 关闭每日上限
-  const d = utcDay();
-  if (daily.day !== d) daily = { day: d, count: 0 };
-  if (daily.count >= dailyCap) return false;
-  daily.count += 1;
-  return true;
-}
 function secondsUntilUtcMidnight() {
   const now = new Date();
   const next = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1);
@@ -141,12 +102,69 @@ async function readBodyLimited(request, limit) {
   return out;
 }
 
+/**
+ * 全局限流器。所有请求都发往同一个实例（idFromName("global")），DO 的输入闸保证扣减串行，
+ * 所以每日上限是精确的全站硬上限。每 IP 令牌桶只放内存：实例被回收时桶重新装满，最多多放
+ * 一轮突发，而每日计数持久化在存储里，不受影响。
+ */
+export class Limiter extends DurableObject {
+  constructor(ctx, env) {
+    super(ctx, env);
+    this.buckets = new Map(); // ip -> { tokens, last }
+  }
+
+  /**
+   * 先看每日额度与 IP 令牌是否都够，两者都够才一起扣减，被拒的请求不消耗任何额度。
+   * :return: { ok: true, usage } 或 { ok: false, reason: 'rate'|'daily', retryAfter, usage }
+   */
+  async take(ip, ratePerMin, dailyCap) {
+    const day = utcDay();
+    const key = `daily:${day}`;
+    const count = (await this.ctx.storage.get(key)) || 0;
+    if (dailyCap > 0 && count >= dailyCap) {
+      return { ok: false, reason: 'daily', retryAfter: secondsUntilUtcMidnight(), usage: { date: day, count } };
+    }
+    if (ratePerMin > 0) {
+      const now = Date.now();
+      let b = this.buckets.get(ip);
+      if (!b) {
+        b = { tokens: ratePerMin, last: now }; // 桶容量 = 每分钟速率，允许等量突发
+        this.buckets.set(ip, b);
+        if (this.buckets.size > 10_000) this.sweep(now);
+      }
+      const elapsedMin = (now - b.last) / 60_000;
+      if (elapsedMin > 0) {
+        b.tokens = Math.min(ratePerMin, b.tokens + elapsedMin * ratePerMin);
+        b.last = now;
+      }
+      if (b.tokens < 1) return { ok: false, reason: 'rate', retryAfter: 60, usage: { date: day, count } };
+      b.tokens -= 1;
+    }
+    await this.ctx.storage.put(key, count + 1);
+    return { ok: true, usage: { date: day, count: count + 1 } };
+  }
+
+  /** 只读今日用量，给 /health。 */
+  async usage() {
+    const day = utcDay();
+    return { date: day, count: (await this.ctx.storage.get(`daily:${day}`)) || 0 };
+  }
+
+  sweep(now) {
+    for (const [ip, b] of this.buckets) if (now - b.last > 15 * 60_000) this.buckets.delete(ip);
+  }
+}
+
+function limiterStub(env) {
+  return env.LIMITER ? env.LIMITER.get(env.LIMITER.idFromName('global')) : null;
+}
+
 export default {
   async fetch(request, env) {
     const cfg = {
       upstream: String(env.OPC_PROXY_UPSTREAM || DEFAULT_UPSTREAM).replace(/\/+$/, ''),
       siteKey: env.OPC_PROXY_KEY || '',
-      passthroughAuth: boolEnv(env.OPC_PROXY_PASSTHROUGH_AUTH, true),
+      passthroughAuth: boolEnv(env.OPC_PROXY_PASSTHROUGH_AUTH, false),
       corsWhitelist:
         !env.OPC_CORS_ORIGIN || env.OPC_CORS_ORIGIN === '*'
           ? null
@@ -172,15 +190,20 @@ export default {
     }
 
     if (request.method === 'GET' && path === '/health') {
-      return jsonRes(cors, 200, {
-        ok: true,
+      const limiter = limiterStub(env);
+      let usage = null;
+      try {
+        usage = limiter ? await limiter.usage() : null;
+      } catch {}
+      return jsonRes(cors, limiter ? 200 : 503, {
+        ok: !!limiter,
         service: 'opc-llm-proxy-worker',
         upstream: cfg.upstream,
         passthrough_auth: cfg.passthroughAuth,
         limits: { rate_per_min: cfg.ratePerMin, daily_cap: cfg.dailyCap, body_limit_bytes: cfg.bodyLimit },
-        usage_today: { date: daily.day || utcDay(), count: daily.count },
+        usage_today: usage,
         request_id: requestId,
-        limiter_scope: 'isolate-local (see source header for KV/DO upgrade path)',
+        limiter_scope: limiter ? 'global durable object' : 'missing (LIMITER binding not configured; all chat requests refused)',
       });
     }
 
@@ -193,17 +216,6 @@ export default {
       request.headers.get('cf-connecting-ip') ||
       (request.headers.get('x-forwarded-for') || '').split(',')[0].trim() ||
       'unknown';
-
-    // 每 IP 令牌桶
-    if (!takeToken(ip, cfg.ratePerMin)) {
-      console.log(`opc-proxy 429 rate ip=${ip}`); // 绝不打印 key / header
-      return jsonRes(cors, 429, openaiError(429, 'Rate limit exceeded for your address. Retry shortly.', 'rate_limit_error', 'rate_limit_exceeded'), { 'retry-after': '60' });
-    }
-    // 全站每日上限（UTC 日重置；isolate 内计数，见顶部局限说明）
-    if (!takeDaily(cfg.dailyCap)) {
-      console.log(`opc-proxy 429 daily ip=${ip}`);
-      return jsonRes(cors, 429, openaiError(429, `Site-wide daily request cap (${cfg.dailyCap}) reached. Resets at UTC midnight.`, 'rate_limit_error', 'daily_cap_exceeded'), { 'retry-after': String(secondsUntilUtcMidnight()) });
-    }
 
     // 请求体（带大小上限）
     let raw;
@@ -225,8 +237,8 @@ export default {
       return jsonRes(cors, 400, openaiError(400, 'Request must be OpenAI chat format: {"model": "...", "messages": [...]}.', 'invalid_request_error', 'invalid_request'));
     }
 
-    /* Authorization 策略：访客自带 key 默认透传（规范要求不得替换）；
-     * OPC_PROXY_PASSTHROUGH_AUTH=false 时 403 拒绝；无 key 时注入站点 key（只在服务端）。 */
+    /* Authorization 策略（见顶部说明）：访客自带 key 默认 403 拒收；
+     * OPC_PROXY_PASSTHROUGH_AUTH=true 时原样透传、绝不替换；无 key 时注入站点 key（只在服务端）。 */
     const visitorAuth = request.headers.get('authorization');
     let authHeader;
     if (visitorAuth) {
@@ -240,6 +252,28 @@ export default {
         return jsonRes(cors, 500, openaiError(500, 'Proxy is missing OPC_PROXY_KEY and the request carries no Authorization header.', 'api_error', 'proxy_misconfigured'));
       }
       authHeader = `Bearer ${cfg.siteKey}`;
+    }
+
+    // 限流：全局 DO 串行扣减。走到这里的请求都会发往上游，所以只在这里扣额度。
+    const limiter = limiterStub(env);
+    if (!limiter) {
+      console.log('opc-proxy 503 limiter-missing');
+      return jsonRes(cors, 503, openaiError(503, 'Proxy rate limiter is not configured, so it refuses to spend the site key.', 'api_error', 'limiter_missing'));
+    }
+    let verdict;
+    try {
+      verdict = await limiter.take(ip, cfg.ratePerMin, cfg.dailyCap);
+    } catch {
+      console.log('opc-proxy 503 limiter-error');
+      return jsonRes(cors, 503, openaiError(503, 'Proxy rate limiter is unavailable. Retry shortly.', 'api_error', 'limiter_unavailable'), { 'retry-after': '5' });
+    }
+    if (!verdict.ok) {
+      console.log(`opc-proxy 429 ${verdict.reason} ip=${ip}`); // 绝不打印 key / header
+      const message = verdict.reason === 'daily'
+        ? `Site-wide daily request cap (${cfg.dailyCap}) reached. Resets at UTC midnight.`
+        : 'Rate limit exceeded for your address. Retry shortly.';
+      const code = verdict.reason === 'daily' ? 'daily_cap_exceeded' : 'rate_limit_exceeded';
+      return jsonRes(cors, 429, openaiError(429, message, 'rate_limit_error', code), { 'retry-after': String(verdict.retryAfter) });
     }
 
     const wantsStream = payload.stream === true || (request.headers.get('accept') || '').includes('text/event-stream');

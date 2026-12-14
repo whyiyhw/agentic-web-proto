@@ -1,0 +1,26 @@
+# Cloudflare Worker：站点付费 LLM 代理（publisher_funded）。部署：在本目录 `npx wrangler deploy`。
+# 站点 key 不写在这里：`npx wrangler secret put OPC_PROXY_KEY`（本人在终端输入）。
+name = "opc-llm-proxy"
+main = "worker.js"
+compatibility_date = "2026-12-01"
+workers_dev = true
+
+[vars]
+OPC_PROXY_UPSTREAM = "https://api.otari.ai/api/v1"
+# 只做站点付费：访客自带 Authorization 一律 403（runtime 本就不会把访客 key 发到 publisher_funded 路由）
+OPC_PROXY_PASSTHROUGH_AUTH = "false"
+# 站点上线后改成真实 origin；多个用逗号分隔
+OPC_CORS_ORIGIN = "https://whyiyhw.github.io"
+OPC_RATE_PER_MIN = "30"
+OPC_DAILY_CAP = "500"
+OPC_BODY_LIMIT = "1048576"
+OPC_UPSTREAM_TIMEOUT_MS = "300000"
+
+# 全局限流器：每 IP 令牌桶 + 全站每日上限，跨数据中心同一份计数
+[[durable_objects.bindings]]
+name = "LIMITER"
+class_name = "Limiter"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["Limiter"]
