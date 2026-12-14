@@ -200,7 +200,8 @@ and its network gives that action to an agent.
 | Reviewer | `opc-release-review/1` | `review_release_card` | Two fixed work samples, the same two the Review Desk's README lists: `Dark mode ships \| Claim: one switch in settings \| Source: none` must pass, and `Dark mode ships \| Claim: pages load 2x faster \| Source: none` must be sent back with an R3 finding. Each answer must carry the contract name, a `card_sha256` equal to the page's own hash, and a `policy_version`. |
 | Recruiter | `agentic-web-search/0` | `search_agentic_web` | The action is shared and wired to an agent. A sample search must return results that each have a `networkUrl`. |
 
-**Reviewer, `opc-release-review/1`.** Input `{card}`. Output
+**Reviewer, `opc-release-review/1`.** Input `{card}`, 1 to 140 characters (the Review
+Desk sends a card over 110 back under R2). Output
 `{contract, verdict: "pass" | "send_back", findings: [{id, field, message}], card_sha256, policy_version}`.
 `card_sha256` is the lowercase hex SHA-256 of the card after normalizing: Unicode NFC,
 trimmed, runs of whitespace made one space. Review Desk is the reference implementation:
@@ -248,8 +249,11 @@ node scripts/contractor-probe.mjs https://review.whyiyhw.com/review_desk --origi
 
 It sends the caller's `Origin` and checks `Access-Control-Allow-Origin` itself, because
 Node's fetch does not enforce CORS. It prints each check with its time and what the
-network's agents could reach. Exit code: 0 when the static layer passes, 1 when the
-candidate is unreachable, 2 on a bad argument.
+network's agents could reach. With `--json` it prints the report instead. Its `tier` is
+`"unreachable"` when the static layer fails and `null` when it passes, since only the live
+layer in a browser grades qualified or advisory; `staticGrade` says `"reachable"` or
+`"unreachable"`. Exit code: 0 when the static layer passes, 1 when the candidate is
+unreachable, 2 on a bad argument.
 
 **Legacy networks and the official checker.** The static checks follow the official
 `check_partner.mjs` (agentify-website skill, Apache-2.0). The two describe one kind of
@@ -277,8 +281,9 @@ a run, a button puts the Recruiter request in the chat box for a real run.
 
 - `?replay=1` starts Replay on load.
 - `?kiosk=1` adds an **Auto-confirm** checkbox for unattended booth demos. It is off by
-  default. When ticked, it presses Allow on the hired Reviewer's consent card and confirms
-  the page's dialogs during a Replay run. The public page never offers it.
+  default. When ticked, it presses Allow on the hired Reviewer's consent card (matched by
+  its exact host) and confirms the page's dialogs during a Replay run. Without `?kiosk=1`
+  in the address, the page never shows it.
 - A preset queued while Replay is on runs the same loop over every task.
 
 ## Run and test locally

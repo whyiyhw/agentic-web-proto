@@ -156,10 +156,10 @@
           <h4 class="spec-subhead">Reviewer contract: opc-release-review/1</h4>
           <dl class="spec-facts">
             <dt>Action</dt><dd><code>review_release_card</code>, a read action on the Reviewer's own bridge. This page calls it directly, with no model.</dd>
-            <dt>Input</dt><dd><code>{card}</code>: one line, <code>Title | Claim: … | Source: link or none</code>, at most 110 characters.</dd>
+            <dt>Input</dt><dd><code>{card}</code>: one line, <code>Title | Claim: … | Source: link or none</code>, 1 to 140 characters. The Review Desk sends a card over 110 back under R2; this page saves cards of at most 110.</dd>
             <dt>Output</dt><dd><code>{contract, verdict: "pass" | "send_back", findings: [{id, field, message}], card_sha256, policy_version}</code></dd>
             <dt>Rules version</dt><dd id="spec-rules-version">Loading…</dd>
-            <dt>Rules</dt><dd>R1 three parts · R2 at most 110 characters · R3 a number or comparison needs a source link · R4 no promises such as “guaranteed” · R5 no email or phone · R6 no all-caps headline or “!!”.</dd>
+            <dt>Rules</dt><dd>R1 three parts in this order, in plain text · R2 at most 110 characters · R3 a number or comparison needs a source link · R4 no promises such as “guaranteed” · R5 no email or phone · R6 no all-caps headline or “!!”.</dd>
             <dt>Implemented by</dt><dd><a href="https://review.whyiyhw.com" target="_blank" rel="noopener noreferrer">Review Desk (review.whyiyhw.com)</a>. Any site that shares this action can be hired as Reviewer.</dd>
           </dl>
           <pre data-spec-file="links.json">Loading…</pre>
