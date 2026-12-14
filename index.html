@@ -3,12 +3,13 @@
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <meta name="description" content="OPC Fleet Console: the one-person company's agent fleet on a single page. Queue tasks for the agents, move them along and submit a demo dispatch job, with an assistant that does the same for you.">
+    <meta name="description" content="OPC Fleet Console: the one-person company's agent fleet on a single page. Queue tasks for the agents, walk them through the review loop and submit a demo dispatch job, with an assistant that does the same for you.">
     <title>OPC Fleet Console · One Person Company</title>
     <link rel="icon" href="favicon.svg" type="image/svg+xml">
     <link rel="stylesheet" href="styles.css">
     <script type="module" src="script.js"></script>
     <script type="module" src="site.js"></script>
+    <script type="module" src="replay.js"></script>
   </head>
   <body>
     <header>
@@ -21,6 +22,7 @@
         <h1 id="welcome">One person.<br>A whole fleet.</h1>
         <p>Queue the work. The agents take it from here.</p>
         <p id="demo-note" class="demo-note">Developer demo — dispatches are simulated, with no real runs, deployments or costs.</p>
+        <div id="replay-bar" class="replay-bar"></div>
       </section>
       <div class="ordering-layout">
         <section id="fleet" aria-labelledby="fleet-heading">
@@ -34,7 +36,7 @@
           <h2 id="tasks-heading">Task queue</h2>
           <p id="empty-queue">The queue is empty. Queue a task to get started.</p>
           <ul id="task-items" class="cart-items"></ul>
-          <p id="workflow-note" class="demo-note">Tasks flow queued → running → done. Submitting a demo job dispatches the whole queue in one receipt.</p>
+          <p id="workflow-note" class="demo-note">Tasks flow queued → running → review → done. The reviewer approves finished work or sends it back to running with feedback. Submitting a demo job dispatches the whole queue in one receipt.</p>
           <form id="task-form">
             <label for="task-title">Task title</label>
             <input id="task-title" name="title" required maxlength="120" placeholder="What should be done?">
@@ -53,7 +55,12 @@
             </select>
             <button type="submit">Queue task</button>
           </form>
+          <div class="presets">
+            <p class="presets-label">One-click presets</p>
+            <div id="presets" class="preset-row"></div>
+          </div>
           <p class="total">Queue <strong id="queue-total">0 tasks</strong></p>
+          <p id="metrics-bar" class="metrics-bar" role="status"></p>
         </section>
       </div>
       <p id="queue-status" class="visually-hidden" role="status"></p>
@@ -80,7 +87,7 @@
       </section>
       <section id="assistant" class="assistant" aria-labelledby="assistant-heading">
         <h2 id="assistant-heading">Ask the fleet</h2>
-        <p>Ask what each agent does, queue tasks for them, move tasks along or submit a demo dispatch job — the assistant does all of it with you, right on this page.</p>
+        <p>Ask what each agent does, queue tasks for them, move them along the review loop, ask the reviewer to check finished work or submit a demo dispatch job — the assistant does all of it with you, right on this page.</p>
         <p class="assistant-note">Your messages and this page's data go to the LLM provider you choose in the settings below. You confirm anything that cannot be undone before it happens.</p>
         <p id="assistant-status" role="status">Connecting the assistant… If this message stays, the assistant could not load. You can still use the page directly.</p>
         <div id="agent-app">

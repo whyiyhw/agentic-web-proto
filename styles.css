@@ -243,6 +243,73 @@ button:disabled {
   text-underline-offset: 4px;
 }
 .quantity-controls .remove:hover { color: var(--brand-dark); background: transparent; }
+/* Labelled step buttons in the queue: Start, Submit for review, Approve, Send back. */
+.quantity-controls .task-step {
+  width: auto;
+  height: auto;
+  padding: 8px 16px;
+  font-size: .9rem;
+}
+.quantity-controls .review-feedback {
+  flex: 1 1 200px;
+  min-width: 0;
+  padding: 8px 12px;
+  font-size: .9rem;
+}
+/* One status word per task, coloured by where it sits in the loop. */
+.status-badge {
+  padding: 3px 11px;
+  border-radius: 999px;
+  font-size: .78rem;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: .04em;
+  color: var(--ink-soft);
+  background: var(--paper-deep);
+  border: 1px solid var(--line-strong);
+}
+.status-badge.running { color: var(--focus); background: #e8f1f7; border-color: #bcd6e6; }
+.status-badge.review { color: #8a5a12; background: var(--warn-bg); border-color: var(--warn-line); }
+.status-badge.done { color: var(--ok-ink); background: var(--ok-bg); border-color: var(--ok-line); }
+/* The reviewer's note under a task, and the loop's shape at a glance. */
+.task-feedback {
+  margin: 6px 0 0;
+  font-size: .9rem;
+  color: var(--muted);
+}
+.metrics-bar {
+  margin: 6px 0 0;
+  font-size: .88rem;
+  font-weight: 700;
+  color: var(--muted);
+}
+/* One-click preset stories, next to the task form. */
+.presets { margin-top: 16px; }
+.presets-label { margin: 0 0 8px; font-weight: 800; }
+.preset-row { display: flex; flex-wrap: wrap; gap: 10px; }
+.preset-row button {
+  padding: 8px 16px;
+  font-size: .9rem;
+  color: var(--brand);
+  border-color: var(--brand);
+  background: var(--surface);
+}
+.preset-row button:hover { color: #fff; }
+/* The judges' zero-key scripted run, offered in the intro. */
+.replay-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  margin-top: 14px;
+}
+.replay-bar button { font-size: 1rem; }
+.replay-bar button.on {
+  color: var(--ok-ink);
+  border-color: var(--ok-line);
+  background: var(--ok-bg);
+}
+.replay-hint { flex: 1 1 260px; font-size: .9rem; color: var(--muted); }
 .total { padding: 14px 0 4px; font-weight: 800; }
 .total strong { font-family: var(--display); font-size: 1.5rem; font-weight: 600; }
 label { display: block; margin: 16px 0 6px; font-weight: 700; }

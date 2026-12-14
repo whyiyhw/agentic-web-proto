@@ -24,6 +24,10 @@ class SiteActions {
     actions.register(SiteActions.readStateAction());
     actions.register(SiteActions.queueTaskAction());
     actions.register(SiteActions.setTaskStatusAction());
+    actions.register(SiteActions.submitForReviewAction());
+    actions.register(SiteActions.recordReviewVerdictAction());
+    actions.register(SiteActions.addReviewFeedbackAction());
+    actions.register(SiteActions.getFleetMetricsAction());
     actions.register(SiteActions.submitDemoJobAction());
   }
 
@@ -109,7 +113,7 @@ class SiteActions {
   static setTaskStatusAction() {
     return {
       name: "set_task_status",
-      description: "Call it only when the visitor asks, or agrees to a suggestion. Sets one task's status to queued, running or done. In the turn you call it, first call website_get_fleet_state and wait for its result: this needs the queue's current version, and results from earlier turns are not kept. Returns the task and the queue with the new version, or ok false with a reason.",
+      description: "Call it only when the visitor asks, or agrees to a suggestion. Moves one task along the delivery loop queued → running → review → done: a queued task can only start (running), a running task can only be submitted for review, and a task in review is decided by the reviewer, not by this action. In the turn you call it, first call website_get_fleet_state and wait for its result: this needs the queue's current version, and results from earlier turns are not kept. Returns the task and the queue with the new version, or ok false with a reason.",
       effect: "write",
       inputSchema: {
         type: "object",
@@ -122,8 +126,8 @@ class SiteActions {
           },
           status: {
             type: "string",
-            enum: ["queued", "running", "done"],
-            description: "The new status.",
+            enum: ["queued", "running", "review", "done"],
+            description: "The new status, along the loop only.",
           },
           expectedVersion: {
             type: "integer",
@@ -133,6 +137,130 @@ class SiteActions {
         },
       },
       execute: SiteActions.setTaskStatus,
+    };
+  }
+
+  /**
+   * Describe the write that submits a running task for review.
+   *
+   * :return: The action definition.
+   */
+  static submitForReviewAction() {
+    return {
+      name: "submit_for_review",
+      description: "Call it only when the visitor asks, or agrees to a suggestion. Submits one running task for review, so the reviewer can approve it or send it back with feedback. In the turn you call it, first call website_get_fleet_state and wait for its result: this needs the queue's current version, and results from earlier turns are not kept. Returns the task and the queue with the new version, or ok false with a reason.",
+      effect: "write",
+      inputSchema: {
+        type: "object",
+        additionalProperties: false,
+        required: ["taskId", "expectedVersion"],
+        properties: {
+          taskId: {
+            type: "string",
+            description: "Task id from website_get_fleet_state, such as T-101.",
+          },
+          expectedVersion: {
+            type: "integer",
+            minimum: 0,
+            description: "The latest queue version in this turn: from website_get_fleet_state, or from a queue change made after that read.",
+          },
+        },
+      },
+      execute: SiteActions.submitForReview,
+    };
+  }
+
+  /**
+   * Describe the write that records the reviewer's verdict on a task in review.
+   *
+   * :return: The action definition.
+   */
+  static recordReviewVerdictAction() {
+    return {
+      name: "record_review_verdict",
+      description: "Call it only when the visitor asks, or agrees to a suggestion. Records the reviewer's verdict on one task in review: approve makes the task done; send_back moves it back to running and must carry feedback saying what to fix. In the turn you call it, first call website_get_fleet_state and wait for its result: this needs the queue's current version, and results from earlier turns are not kept. Returns the task with the verdict applied and the queue with the new version, or ok false with a reason.",
+      effect: "write",
+      inputSchema: {
+        type: "object",
+        additionalProperties: false,
+        required: ["taskId", "verdict", "expectedVersion"],
+        properties: {
+          taskId: {
+            type: "string",
+            description: "Task id from website_get_fleet_state, such as T-101.",
+          },
+          verdict: {
+            type: "string",
+            enum: ["approve", "send_back"],
+            description: "approve when the work does what the task asked; send_back when it falls short.",
+          },
+          feedback: {
+            type: "string",
+            maxLength: 500,
+            description: "Required for a send_back: one or two concrete sentences on what to fix. Left out for an approve.",
+          },
+          expectedVersion: {
+            type: "integer",
+            minimum: 0,
+            description: "The latest queue version in this turn: from website_get_fleet_state, or from a queue change made after that read.",
+          },
+        },
+      },
+      execute: SiteActions.recordReviewVerdict,
+    };
+  }
+
+  /**
+   * Describe the write that leaves a review note on a task.
+   *
+   * :return: The action definition.
+   */
+  static addReviewFeedbackAction() {
+    return {
+      name: "add_review_feedback",
+      description: "Call it only when the visitor asks, or agrees to a suggestion. Leaves a review note on one task without changing its status. In the turn you call it, first call website_get_fleet_state and wait for its result: this needs the queue's current version, and results from earlier turns are not kept. Returns the task and the queue with the new version, or ok false with a reason.",
+      effect: "write",
+      inputSchema: {
+        type: "object",
+        additionalProperties: false,
+        required: ["taskId", "feedback", "expectedVersion"],
+        properties: {
+          taskId: {
+            type: "string",
+            description: "Task id from website_get_fleet_state, such as T-101.",
+          },
+          feedback: {
+            type: "string",
+            maxLength: 500,
+            description: "The note to leave on the task, in one or two sentences.",
+          },
+          expectedVersion: {
+            type: "integer",
+            minimum: 0,
+            description: "The latest queue version in this turn: from website_get_fleet_state, or from a queue change made after that read.",
+          },
+        },
+      },
+      execute: SiteActions.addReviewFeedback,
+    };
+  }
+
+  /**
+   * Describe the read that summarizes the queue and the latest job.
+   *
+   * :return: The action definition.
+   */
+  static getFleetMetricsAction() {
+    return {
+      name: "get_fleet_metrics",
+      description: "Read a summary of the fleet's work: the task counts by status, the counts by agent, how often the reviewer sent work back, and the latest demo job in this tab. Call it when the visitor asks how the fleet is doing, or before you summarize a run.",
+      effect: "read",
+      inputSchema: {
+        type: "object",
+        properties: {},
+        additionalProperties: false,
+      },
+      execute: SiteActions.getFleetMetrics,
     };
   }
 
@@ -186,6 +314,46 @@ class SiteActions {
    */
   static submitDemoJob(args) {
     return App.page.submitJob(args);
+  }
+
+  /**
+   * Submit the task for review through the page's own status operation.
+   *
+   * :param args: The validated arguments with taskId and expectedVersion.
+   * :return: The updated task and the queue, or a refusal.
+   */
+  static submitForReview(args) {
+    return App.page.submitForReview(args);
+  }
+
+  /**
+   * Record the reviewer's verdict through the page's own review operation.
+   *
+   * :param args: The validated arguments with taskId, verdict, feedback and
+   *   expectedVersion.
+   * :return: The updated task and the queue, or a refusal.
+   */
+  static recordReviewVerdict(args) {
+    return App.page.recordReviewVerdict(args);
+  }
+
+  /**
+   * Leave the note through the page's own feedback operation.
+   *
+   * :param args: The validated arguments with taskId, feedback and expectedVersion.
+   * :return: The updated task and the queue, or a refusal.
+   */
+  static addReviewFeedback(args) {
+    return App.page.addReviewFeedback(args);
+  }
+
+  /**
+   * Return the fleet's metrics.
+   *
+   * :return: The metrics as plain JSON data.
+   */
+  static getFleetMetrics() {
+    return App.page.getFleetMetrics();
   }
 }
 

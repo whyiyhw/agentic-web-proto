@@ -17,7 +17,7 @@ export class AssistantMount {
   /**
    * The first chat message once the visitor has a key: what the assistant can do here.
    */
-  static GREETING = "I can tell you what each agent in the fleet does, queue tasks for them, move task statuses along and submit a demo dispatch job for the whole queue. Everything runs on this page.";
+  static GREETING = "I can tell you what each agent in the fleet does, queue tasks for them, move them along the delivery loop, hand finished work to the reviewer, and submit a demo dispatch job for the whole queue. Everything runs on this page.";
 
   /**
    * The confirmation dialog's words for each irreversible action. Name each button after

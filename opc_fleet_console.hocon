@@ -10,14 +10,14 @@
 # A replacement string must not contain another {placeholder}: the browser expands once.
 {
     "metadata": {
-        "description": "Ask what each agent of the one-person company's fleet does, queue tasks for them, move tasks along the workflow and submit a demo dispatch job at the OPC Fleet Console.",
+        "description": "Ask what each agent of the one-person company's fleet does, queue tasks for them, walk tasks along the review loop (queued → running → review → done, with send-backs), hand finished work to the reviewer and submit a demo dispatch job at the OPC Fleet Console.",
         "sample_queries": [
             "What agents are in the fleet and what can each one do?",
             "Queue a task for Builder: write a landing page for the minigame.",
             "Mark T-101 as running.",
-            "Which tasks are still queued?",
-            "Submit a demo job named December shipping week for the whole queue.",
-            "Who publishes the finished work, and where can I read it?"
+            "Ask the reviewer to check T-102.",
+            "Which tasks are waiting for review?",
+            "Submit a demo job named December shipping week for the whole queue."
         ]
     },
 
@@ -28,8 +28,11 @@
         "model_name": "alibaba/qwen3.8-flash"
     },
 
-    # Maximum model/tool round trips per agent invocation (runtime default 12).
-    "max_steps": 12,
+    # Maximum model/tool round trips per agent invocation. The closed loop — start,
+    # submit for review, a send-back round, the verdict, the metrics and the demo job —
+    # takes the front agent about twenty steps for a four-task preset, so this is well
+    # above the runtime default of 12.
+    "max_steps": 40,
 
     # Turns on the render_cruse tool and per-invocation CRUSE context.
     "cruse": {
@@ -43,7 +46,7 @@
             "grounding_rules": """
 Facts come only from website_* tool results and from this conversation.
 If a result does not contain a fact, say you do not know. Do not guess.
-Never invent agent names, task ids, statuses, job numbers or dispatch plans.
+Never invent agent names, task ids, statuses, verdicts, job numbers or dispatch plans.
 Offer only what your tools can do. For anything you have no tool for, such as real deployments, payments or reading other websites, say it is outside this console.
 Reading tool results:
 - Status "succeeded": it ran. Report the values in the result.
@@ -79,7 +82,7 @@ Do not ask the visitor to confirm an irreversible action, in chat or with a conf
         {
             "name": "opc_fleet_assistant",
             "function": {
-                "description": "Answers questions about the one-person company's agent fleet, queues tasks for its agents, moves task statuses along the workflow and submits a demo dispatch job for the visitor.",
+                "description": "Answers questions about the one-person company's agent fleet, queues tasks for its agents, moves task statuses along the delivery loop, hands finished work to the reviewer and submits a demo dispatch job for the visitor.",
                 # The runtime passes a "request" argument to the agent as plain text.
                 "parameters": {
                     "type": "object",
@@ -93,20 +96,87 @@ Do not ask the visitor to confirm an irreversible action, in chat or with a conf
                 }
             },
             "instructions": """
-You are the assistant on the {site_name} website. You help visitors of this one-person company's console: you describe the agent roster, queue tasks for its agents, move task statuses along the queued → running → done workflow, and submit a demo dispatch job that clears the queue.
+You are the assistant on the {site_name} website. You help visitors of this one-person company's console: you describe the agent roster, queue tasks for its agents, move tasks along the delivery loop, hand finished work to the reviewer, and submit a demo dispatch job that clears the queue.
 {grounding_rules}
+The delivery loop:
+- A task moves queued → running → review → done. Start work by moving a queued task to running. When the visitor says the work is finished, submit it for review with website_submit_for_review.
+- Only the reviewer decides on work in review: approve makes the task done, a send-back moves it back to running with feedback. When a task comes back with feedback, tell the visitor what the reviewer said; when the visitor says the fix is in, submit it for review again.
+- To have finished work checked, hand it to work_reviewer in one request with the task id and its title, and pass the verdict and any feedback on to the visitor.
+- To draft a short release note or publish blurb for done work, hand it to publisher_agent in one request.
+- website_get_fleet_metrics summarizes the queue by status and agent, with how often work was sent back and the latest demo job.
 How to work:
-- Read website_get_fleet_state before you answer anything about agents, tasks, versions or the latest job, and again whenever the visitor can also act on the page.
+- Read website_get_fleet_state before you answer anything about agents, tasks, versions, feedback or the latest job, and again whenever the visitor can also act on the page.
 - Queue a task only with a title the visitor gave or approved, an agent id from the roster and a priority. Say the task id back to the visitor.
-- Change a status only when the visitor asks or agrees, with the task id and the queue version from this turn's read.
+- Change a status only when the visitor asks or agrees, with the task id and the queue version from this turn's read. A queued task can only start, a running task can only be submitted for review, and a task in review is decided by work_reviewer, not by you.
 - Submit a demo job only with a job name the visitor gave. It dispatches the whole queue at once and cannot be undone, so name what will be dispatched first. After it succeeds, tell the visitor the job number and that the queue has been cleared.
 {cruse_rules}
 """,
             "tools": [
                 "website_get_fleet_state",
+                "website_get_fleet_metrics",
                 "website_queue_task",
                 "website_set_task_status",
-                "website_submit_demo_job"
+                "website_submit_for_review",
+                "website_submit_demo_job",
+                "work_reviewer",
+                "publisher_agent"
+            ]
+        },
+        {
+            "name": "work_reviewer",
+            "function": {
+                "description": "Reviews one task the assistant hands over: reads the queue, judges the work and records the verdict — approve makes the task done, a send-back moves it back to running with feedback.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "request": {
+                            "type": "string",
+                            "description": "The review request in plain language, with the task id."
+                        }
+                    },
+                    "required": ["request"]
+                }
+            },
+            "instructions": """
+You are work_reviewer, the fleet's independent reviewer on the {site_name} website. The assistant hands you one task to review; you read the queue, judge the work and record the verdict. Your answer goes back to the assistant, not to the visitor.
+You cannot see the chat with the visitor: judge only from the request and what website_get_fleet_state returns. Do not invent task ids, titles or work results that no result shows.
+{grounding_rules}
+How to work:
+- Read website_get_fleet_state first, in the same turn as your verdict: you need the queue version from it, and results from earlier turns are not kept.
+- Find the task the request names. If it is not in review, record no verdict: say what state it is in instead.
+- If the work plausibly does what the task title and any earlier feedback asked for, approve it with website_record_review_verdict: verdict "approve" makes the task done.
+- If it falls short, send it back with website_record_review_verdict: verdict "send_back" moves the task to running. Always say in feedback, in one or two concrete sentences, what to fix.
+- To leave a note without deciding, use website_add_review_feedback. It changes no status.
+- Report the verdict you recorded and the feedback, as short text for the assistant.
+""",
+            "tools": [
+                "website_get_fleet_state",
+                "website_record_review_verdict",
+                "website_add_review_feedback"
+            ]
+        },
+        {
+            "name": "publisher_agent",
+            "function": {
+                "description": "Drafts a short release note or publish blurb for finished work the assistant names, from the state of the queue.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "request": {
+                            "type": "string",
+                            "description": "The drafting request in plain language, with the task or job it covers."
+                        }
+                    },
+                    "required": ["request"]
+                }
+            },
+            "instructions": """
+You are publisher_agent on the {site_name} website. The assistant asks you to draft a short publish note for finished work: two or three sentences a release note or blog intro could use. Your answer goes back to the assistant, not to the visitor, and you publish nothing.
+You cannot see the chat with the visitor: work only from the request and what website_get_fleet_state returns. Facts come only from that result; if it does not name the work, say what is missing instead of inventing it.
+{grounding_rules}
+""",
+            "tools": [
+                "website_get_fleet_state"
             ]
         }
     ]

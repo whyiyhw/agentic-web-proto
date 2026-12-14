@@ -5,7 +5,7 @@
       "name": "opc_fleet_console",
       "front_man": "opc_fleet_assistant",
       "hocon": "./opc_fleet_console.network.json",
-      "description": "Ask what each agent of the one-person company's fleet does, queue tasks for them, move task statuses along the workflow and submit a demo dispatch job.",
+      "description": "Ask what each agent of the one-person company's fleet does, queue tasks for them, walk tasks along the review loop (queued → running → review → done, with send-backs), hand finished work to the reviewer and submit a demo dispatch job.",
       "tags": [
         "agentified-website"
       ],
@@ -13,9 +13,9 @@
         "What agents are in the fleet and what can each one do?",
         "Queue a task for Builder: write a landing page for the minigame.",
         "Mark T-101 as running.",
-        "Which tasks are still queued?",
-        "Submit a demo job named December shipping week for the whole queue.",
-        "Who publishes the finished work, and where can I read it?"
+        "Ask the reviewer to check T-102.",
+        "Which tasks are waiting for review?",
+        "Submit a demo job named December shipping week for the whole queue."
       ]
     }
   ],
@@ -71,8 +71,12 @@
     "module": "./site-actions.js",
     "agentTools": [
       "get_fleet_state",
+      "get_fleet_metrics",
       "queue_task",
       "set_task_status",
+      "submit_for_review",
+      "record_review_verdict",
+      "add_review_feedback",
       "submit_demo_job"
     ],
     "bridge": "./bridge/action-bridge.html"
