@@ -7,7 +7,10 @@
 // Everything shown in the drawer is fetched live from the files next to this page, so
 // the drawer always displays the contract the site actually runs on, never a copy that
 // can go stale. All fetched text goes into the page with textContent, so a file that
-// somehow carries markup can never run as HTML.
+// somehow carries markup can never run as HTML. The "Positions and contracts" section
+// also shows who holds each hired position now, from hiring.js, kept current while the
+// drawer is open.
+import { Hiring } from "./hiring.js";
 
 /**
  * Opens and fills the Spec Inspector drawer.
@@ -71,13 +74,14 @@ export class SpecInspector {
     SpecInspector.overlay.addEventListener("click", SpecInspector.close.bind(null));
     document.addEventListener("keydown", SpecInspector.onKeydown);
     SpecInspector.addFileTools();
+    document.addEventListener("opc:hiring", SpecInspector.renderPositions);
     return true;
   }
 
   /**
-   * Give every file in the drawer a Copy and a Download button. A section with one file
-   * gets them beside its title; a section with several gets a small row per file, with
-   * the file's name. The buttons stay disabled until their file has loaded, and the
+   * Give every file in the drawer a Copy and a Download button. A section named after its
+   * one file gets them beside its title; any other section gets a small row per file,
+   * with the file's name. The buttons stay disabled until their file has loaded, and the
    * drawer's Tab trap picks them up like any other button.
    */
   static addFileTools() {
@@ -89,7 +93,7 @@ export class SpecInspector {
     for (const section of SpecInspector.drawer.querySelectorAll(".spec-file")) {
       const pres = [...section.querySelectorAll("pre[data-spec-file]")];
       const title = section.querySelector("h3");
-      if (pres.length === 1 && title) {
+      if (pres.length === 1 && title && title.textContent.trim() === pres[0].dataset.specFile) {
         const head = document.createElement("div");
         head.className = "spec-file-head";
         title.before(head);
@@ -245,7 +249,45 @@ export class SpecInspector {
       SpecInspector.overlay.classList.add("open");
     });
     drawer.querySelector(".spec-head h2")?.focus();
+    SpecInspector.renderPositions();
     SpecInspector.loadFiles();
+  }
+
+  /**
+   * Fill the "Positions and contracts" section from the hiring state: each position's
+   * link slot and the network URL it is bound to now, and the rules version the current
+   * Reviewer answered with in its interview. Runs on open and on every hiring change.
+   */
+  static renderPositions() {
+    const bindings = document.querySelector("#spec-bindings");
+    if (!bindings) {
+      return;
+    }
+    const rows = [];
+    for (const position of Hiring.snapshot().positions) {
+      const term = document.createElement("dt");
+      term.textContent = `${position.title} · slot "${position.slot}"`;
+      const value = document.createElement("dd");
+      const contractor = position.contractor;
+      if (contractor === null) {
+        value.textContent = `Vacant: no URL bound, so no call can go out. Contract ${position.contract}.`;
+      } else {
+        const url = document.createElement("code");
+        url.textContent = contractor.networkUrl;
+        value.append(url, ` → ${contractor.name}, ${contractor.tier}. Contract ${position.contract}.`);
+      }
+      rows.push(term, value);
+    }
+    bindings.replaceChildren(...rows);
+    const version = document.querySelector("#spec-rules-version");
+    if (version) {
+      const reviewer = Hiring.contractor("reviewer");
+      version.textContent = reviewer === null
+        ? "None: no Reviewer is hired."
+        : reviewer.policyVersion
+          ? `${reviewer.policyVersion}, as ${new URL(reviewer.origin).host} answered in its interview. A verdict under other rules does not count.`
+          : `None: ${new URL(reviewer.origin).host} is ${reviewer.tier} and gives no verdict this page can check.`;
+    }
   }
 
   /**

@@ -1225,6 +1225,23 @@ nav .spec-link:hover { color: var(--ink); border-color: var(--muted); background
   background: linear-gradient(rgba(251, 246, 239, 0), var(--paper) 85%);
   pointer-events: none;
 }
+/* Positions and contracts: who holds each hired slot now, and the Reviewer's contract. */
+.spec-subhead { margin: 14px 0 6px; font: 800 .88rem / 1.4 var(--text); color: var(--ink); }
+.spec-facts {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 6px 14px;
+  margin: 0 0 12px;
+  font-size: .88rem;
+}
+.spec-facts dt { font-weight: 800; color: var(--ink-soft); }
+.spec-facts dd { margin: 0; color: var(--muted); overflow-wrap: anywhere; }
+.spec-facts code { font: 12px / 1.5 var(--mono); color: var(--ink-soft); }
+.spec-facts a { color: var(--brand-dark); font-weight: 700; }
+@media (max-width: 720px) {
+  .spec-facts { grid-template-columns: minmax(0, 1fr); gap: 2px; }
+  .spec-facts dd { margin-bottom: 8px; }
+}
 @media (prefers-reduced-motion: reduce) {
   .spec-overlay, .spec-drawer { transition: none; }
 }

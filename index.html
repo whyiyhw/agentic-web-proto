@@ -146,10 +146,27 @@
           <p>The same network compiled from the HOCON file above by the official build script. This is the file the page actually boots: the behavior contract, word for word.</p>
           <pre data-spec-file="opc_fleet_console.network.json">Loading…</pre>
         </section>
-        <section class="spec-file" aria-labelledby="spec-links-title">
-          <h3 id="spec-links-title">links.json + .well-known/nsdeploy.json</h3>
-          <p>How other agent sites find and link to this one: the published network aliases and the deployment record under .well-known. Together they show this site can be called by agents, not just visited by people.</p>
+        <section class="spec-file spec-positions" aria-labelledby="spec-positions-title">
+          <h3 id="spec-positions-title">Positions and contracts</h3>
+          <p>The Reviewer and the Recruiter are link slots in the network, not fixed partners. links.json binds no slot: the hiring board binds each one in your browser, after an interview, and every call still needs your consent.</p>
+          <h4 class="spec-subhead">Current bindings</h4>
+          <dl id="spec-bindings" class="spec-facts">
+            <dt>Loading…</dt><dd></dd>
+          </dl>
+          <h4 class="spec-subhead">Reviewer contract: opc-release-review/1</h4>
+          <dl class="spec-facts">
+            <dt>Action</dt><dd><code>review_release_card</code>, a read action on the Reviewer's own bridge. This page calls it directly, with no model.</dd>
+            <dt>Input</dt><dd><code>{card}</code>: one line, <code>Title | Claim: … | Source: link or none</code>, at most 110 characters.</dd>
+            <dt>Output</dt><dd><code>{contract, verdict: "pass" | "send_back", findings: [{id, field, message}], card_sha256, policy_version}</code></dd>
+            <dt>Rules version</dt><dd id="spec-rules-version">Loading…</dd>
+            <dt>Rules</dt><dd>R1 three parts · R2 at most 110 characters · R3 a number or comparison needs a source link · R4 no promises such as “guaranteed” · R5 no email or phone · R6 no all-caps headline or “!!”.</dd>
+            <dt>Implemented by</dt><dd><a href="https://review.whyiyhw.com" target="_blank" rel="noopener noreferrer">Review Desk (review.whyiyhw.com)</a>. Any site that shares this action can be hired as Reviewer.</dd>
+          </dl>
           <pre data-spec-file="links.json">Loading…</pre>
+        </section>
+        <section class="spec-file" aria-labelledby="spec-links-title">
+          <h3 id="spec-links-title">.well-known/nsdeploy.json</h3>
+          <p>How other agent sites find this one: the deployment record under .well-known. It shows this site can be called by agents, not just visited by people.</p>
           <pre data-spec-file=".well-known/nsdeploy.json">Loading…</pre>
         </section>
       </div>
