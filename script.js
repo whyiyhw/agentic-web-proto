@@ -137,6 +137,9 @@ export class App {
     this.version = 0;
     // The next task number, so ids stay stable while queued tasks stay in the map.
     this.taskSeq = 101;
+    // Review feedback typed beside a task in review, kept across queue rebuilds
+    // (renderQueue rebuilds on every change). taskId -> draft text.
+    this.reviewDrafts = new Map();
     this.latestJob = null;
     this.form = document.querySelector("#task-form");
     this.titleField = document.querySelector("#task-title");
@@ -654,6 +657,8 @@ export class App {
       note.maxLength = 500;
       note.placeholder = "What should be fixed?";
       note.className = "review-feedback";
+      note.value = this.reviewDrafts.get(task.id) || "";
+      note.addEventListener("input", () => this.reviewDrafts.set(task.id, note.value));
       note.setAttribute("aria-label", `Feedback for ${task.id}`);
       controls.append(note, App.taskStepButton("Approve", `Approve ${task.id}`,
           () => this.verdictFromButton(task.id, "approve", "")),
@@ -709,6 +714,8 @@ export class App {
    * :param feedback: The feedback for a send-back.
    */
   verdictFromButton(id, verdict, feedback) {
+    // 判决落定（通过或打回）后，这张卡的草稿就没有意义了（审查 P2-5）。
+    this.reviewDrafts.delete(id);
     const result = this.recordReviewVerdict({
       taskId: id,
       verdict: verdict,

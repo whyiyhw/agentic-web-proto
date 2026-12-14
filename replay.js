@@ -194,7 +194,8 @@ export class DemoReplay {
         : "Assistant connected to this page. Demo Replay is off.";
     }
     const badge = document.querySelector("#agent-app .ns-llmbadge");
-    if (badge) {
+    if (badge && DemoReplay.needsKeyNote()) {
+      // 访客已配置真实 key 时，关闭 Replay 不该把徽章错改回缺 key 态（审查 P2-3）。
       badge.className = "ns-llmbadge error";
       badge.textContent = "API key required";
     }

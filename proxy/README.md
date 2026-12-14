@@ -19,7 +19,9 @@ agentic-web 规范（MVP Profile 0.3 §4）允许站点替访客支付 LLM 调�
 | `OPC_PROXY_UPSTREAM` | https://api.otari.ai/api/v1 | 上游 OpenAI 兼容 base |
 | `OPC_PROXY_PASSTHROUGH_AUTH` | true | false = 访客带 key 时 403 |
 | `OPC_CORS_ORIGIN` | * | * 或逗号分隔 origin 白名单 |
-| `OPC_RATE_PER_MIN` / `OPC_DAILY_CAP` / `OPC_BODY_LIMIT` | 30 / 500 / 1048576 | 限流与上限 |
+| `OPC_RATE_PER_MIN` / `OPC_DAILY_CAP` / `OPC_BODY_LIMIT` | 30 / 500 / 1048576 | 限流与上限（每日预算只在请求真正到达上游后扣减，本地拒绝不计入） |
+| `OPC_TRUST_PROXY` | false | 部署在 nginx/反代后**必须开**：否则限流按反代 IP 计，所有访客共享一个桶，单访客可挤占所有人 |
+| `OPC_UPSTREAM_TIMEOUT_MS` | 300000 | 上游超时（0 = 不超时）；客户端断开会立即掐断上游连接，不等超时 |
 
 ## 本地运行 + 自测
 

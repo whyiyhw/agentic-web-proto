@@ -97,6 +97,21 @@ function takeDaily() {
   daily.count += 1;
   return true;
 }
+// 只读版：本地拒绝（413/400/403/500）不应消耗全站共享预算（审查 P1-2），
+// 扣减移到上游转发成功之后（consumeDaily）。
+function dailyHasBudget() {
+  if (DAILY_CAP <= 0) return true;
+  const d = utcDay();
+  if (daily.day !== d) daily = { day: d, count: 0 };
+  return daily.count < DAILY_CAP;
+}
+function consumeDaily() {
+  if (DAILY_CAP <= 0) return;
+  const d = utcDay();
+  if (daily.day !== d) daily = { day: d, count: 0 };
+  // 并发窗口内的超额转发只发生在本地检查之后，这里兜底不再放大计数。
+  daily.count += 1;
+}
 function secondsUntilUtcMidnight() {
   const now = new Date();
   const next = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1);
@@ -282,8 +297,8 @@ const server = http.createServer((req, res) => {
       sendJson(res, 429, openaiError(429, 'Rate limit exceeded for your address. Retry shortly.', 'rate_limit_error', 'rate_limit_exceeded'));
       return;
     }
-    // 全站每日上限（UTC 日重置）
-    if (!takeDaily()) {
+    // 全站每日上限（UTC 日重置）。只读检查：扣减在上游转发成功后（consumeDaily）。
+    if (!dailyHasBudget()) {
       logLine(req, 429, start);
       res.setHeader('retry-after', String(secondsUntilUtcMidnight()));
       sendJson(res, 429, openaiError(429, `Site-wide daily request cap (${DAILY_CAP}) reached. Resets at UTC midnight.`, 'rate_limit_error', 'daily_cap_exceeded'));
@@ -341,7 +356,12 @@ const server = http.createServer((req, res) => {
 
     const wantsStream = payload.stream === true || String(req.headers.accept || '').includes('text/event-stream');
 
-    // 转发上游
+    // 转发上游。abortUpstream：客户端中途断开时掐断上游连接（审查 P1-1），
+    // 避免断连后上游继续计费生成；与上游超时信号合并。
+    const abortUpstream = new AbortController();
+    const upstreamSignal = UPSTREAM_TIMEOUT_MS > 0
+      ? AbortSignal.any([AbortSignal.timeout(UPSTREAM_TIMEOUT_MS), abortUpstream.signal])
+      : abortUpstream.signal;
     let upstream;
     try {
       upstream = await fetch(`${UPSTREAM}/chat/completions`, {
@@ -353,7 +373,7 @@ const server = http.createServer((req, res) => {
           'x-request-id': requestId,
         },
         body: raw,
-        signal: UPSTREAM_TIMEOUT_MS > 0 ? AbortSignal.timeout(UPSTREAM_TIMEOUT_MS) : undefined,
+        signal: upstreamSignal,
       });
     } catch (err) {
       const timedOut = err && (err.name === 'TimeoutError' || err.name === 'AbortError');
@@ -362,6 +382,8 @@ const server = http.createServer((req, res) => {
       sendJson(res, status, openaiError(status, timedOut ? `Upstream timed out after ${UPSTREAM_TIMEOUT_MS}ms.` : 'Upstream request failed (connection error).', 'api_error', timedOut ? 'upstream_timeout' : 'upstream_error'));
       return;
     }
+    // 预算扣减：只统计真正到达上游的请求（本地拒绝已在前面 return，不计入）。
+    consumeDaily();
 
     // 回传（SSE 与 JSON 都透传；不回传 content-length/content-encoding，交给 Node 分块）
     const outHeaders = {
@@ -383,7 +405,11 @@ const server = http.createServer((req, res) => {
     src.pipe(res);
     await new Promise((resolve) => {
       if (res.destroyed || res.writableFinished) resolve();
-      else res.on('close', resolve);
+      else res.on('close', () => {
+        // 客户端中途断开（刷新/放弃）：掐断上游，别让它把生成跑完还占着计费连接。
+        if (!res.writableFinished) abortUpstream.abort();
+        resolve();
+      });
     });
   };
 
