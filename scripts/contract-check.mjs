@@ -29,6 +29,9 @@
  *                                   a link slot of the network, and every agent and slot
  *                                   is on the roster: no more, no fewer. Read as text,
  *                                   like the actions module: no site code runs.
+ *                                   Copy that counts website actions ("N website
+ *                                   actions" in README.md and index.html) must match
+ *                                   actions.agentTools.
  *   7. official build (optional)    with --build, runs the official build_network.mjs
  *                                   --check and sorts its WARNING lines: the known ones
  *                                   (KNOWN_BUILD_WARNINGS) are reported, any other fails.
@@ -705,7 +708,7 @@ for (const { label, absPath } of securityScanFiles) {
 // Section 6: the roster on the page vs the network
 // ---------------------------------------------------------------------------
 
-section("roster vs network");
+section("roster and copy vs network");
 
 /**
  * Read App.AGENTS from the page's source as text: the array literal after
@@ -783,6 +786,25 @@ if (!existsSync(rosterPath)) {
         ? `slots: ${roster.filter((r) => r.hired).map((r) => r.id).join(", ")}`
         : wrongKind.map((r) => `${r.id} (hired: ${r.hired}, ${networkMembers.slots.has(r.network) ? "slot" : "agent"})`).join(", "));
   }
+}
+
+// Copy that counts the website actions must say as many as actions.agentTools lists.
+const NUMBER_WORDS = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve"];
+const countClaims = [];
+for (const file of ["README.md", "index.html"]) {
+  const abs = resolve(siteDir, file);
+  if (!existsSync(abs)) continue;
+  for (const m of readText(abs).matchAll(/\b(\d+|zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)\s+(?:website|page|site)\s+actions\b/gi)) {
+    const n = /^\d+$/.test(m[1]) ? Number(m[1]) : NUMBER_WORDS.indexOf(m[1].toLowerCase());
+    countClaims.push({ file, text: m[0], n });
+  }
+}
+if (agentTools.size > 0) {
+  const wrong = countClaims.filter((c) => c.n !== agentTools.size);
+  report(wrong.length === 0, "copy that counts website actions matches actions.agentTools",
+    wrong.length === 0
+      ? `${agentTools.size} actions; ${countClaims.length ? countClaims.map((c) => `${c.file}: "${c.text}"`).join(", ") : "no count in README.md or index.html"}`
+      : wrong.map((c) => `${c.file}: "${c.text}"`).join(", "));
 }
 
 // ---------------------------------------------------------------------------
