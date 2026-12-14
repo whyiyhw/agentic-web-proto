@@ -1,4 +1,4 @@
-// Test fixture: a copy of opc-review-desk/policy.js (ReleasePolicy, version 2026-12-15.2),
+// Test fixture: a copy of opc-review-desk/policy.js (ReleasePolicy, version 2026-12-15.4),
 // so the fixture reviewer answers exactly as the Review Desk does. Do not edit it here.
 
 // The Review Desk's rules for release cards. Code decides the verdict; the desk's agent
@@ -18,7 +18,7 @@ export class ReleasePolicy {
   static CONTRACT = "opc-release-review/1";
 
   /** Changes whenever a rule changes, so a verdict names the rules it used. */
-  static VERSION = "2026-12-15.2";
+  static VERSION = "2026-12-15.4";
 
   /** A card the desk passes is at most this long. */
   static MAX_CARD = 110;
@@ -30,24 +30,54 @@ export class ReleasePolicy {
   static MAX_INPUT = 140;
 
   /**
-   * Numbers and comparisons that need a source. "#1" sits outside the \b group: a word
-   * boundary before "#" needs a letter or digit there, so "the #1 editor" never matched.
+   * Numbers, rankings and comparisons that need a source. Matched against the NFKC form
+   * of the text, so full-width digits and signs count too. "#1" sits outside the \b
+   * group: a word boundary before "#" needs a letter or digit there. Words with an
+   * everyday sense ("top bar", "leading spaces", "works better with") are left out.
    */
-  static MEASURED_CLAIM = /(\d+(\.\d+)?\s*(%|x\b|×))|#1\b|\b(faster|slower|cheaper|better|best|fastest|cheapest|number one|leading|top)\b/i;
+  static MEASURED_CLAIM = new RegExp([
+    "\\d+(\\.\\d+)?\\s*(%|×|x(?![a-z])|percent\\b|pct\\b|times\\b)",
+    "\\bx\\d+\\b",
+    "#\\s?1\\b",
+    "\\bno\\.\\s?1\\b",
+    "\\btop\\s?\\d+\\b",
+    "\\b(twice|half|halves|halved|double[sd]?|triple[sd]?|faster|cheaper|fastest|cheapest|best|number one|top-rated|industry-leading|market-leading)\\b",
+    "\\b(two|three|four|five|six|seven|eight|nine|ten) times\\b",
+  ].join("|"), "i");
 
-  /** Promises a release note should not make. */
-  static PROMISE = /(\bguaranteed?\b|100\s*%|\bnever fails?\b|\balways works?\b|\brisk[- ]free\b|\bzero bugs?\b)/i;
+  /** Promises a release note should not make. "2100%" is a number, not a promise. */
+  static PROMISE = /\bguarantee[sd]?\b|(?<![\d.])100\s*(%|percent\b)|\bnever (fails?|crash(es)?|breaks?)\b|\balways works?\b|\brisk[- ]free\b|\bbug[- ]?free\b|\bzero[- ]bugs?\b/i;
 
   /** A link: a host with a dot, with or without the scheme and a path. */
   static LINK = /^(https?:\/\/)?[a-z0-9-]+(\.[a-z0-9-]+)+(\/\S*)?$/i;
 
   static EMAIL = /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i;
 
-  /** Seven or more digits in a row, allowing spaces, dots and dashes between them. */
-  static PHONE = /\+?\d[\d\s.-]{6,}\d/;
+  /** Seven or more digits, allowing one space, dot or dash between any two of them. */
+  static PHONE = /\+?\d(?:[\s.-]?\d){6,}/;
 
-  /** A date such as 2026-12-20, which has eight digits but is not a phone number. */
-  static ISO_DATE = /\b\d{4}-\d{2}-\d{2}\b/g;
+  /**
+   * Dates and version numbers, whose digits are not a phone number: 2026-12-20,
+   * 2026.12.15, 20261215 and v1.2.3 or 12.34.56.78. A version part has at most three
+   * digits, so 555.010.9999 is still a phone number.
+   */
+  static NOT_PHONE = /\b(19|20)\d{2}([-.])\d{2}\2\d{2}\b|\b(19|20)\d{6}\b|\bv?\d{1,3}(\.\d{1,3}){2,}\b/gi;
+
+  /**
+   * Characters a reader cannot see: format characters such as zero-width spaces and joiners,
+   * bidi controls, other controls, private-use and unassigned code points. Hidden inside a
+   * word ("guaran<ZWSP>teed") they would slip the word past the rules.
+   */
+  static INVISIBLE = /[\p{Cf}\p{Cc}\p{Co}\p{Cn}]/u;
+
+  /**
+   * A word that mixes Latin letters with Cyrillic or Greek ones, such as "2х fаster" with
+   * Cyrillic х and а: it reads as English but no English rule matches it.
+   */
+  static MIXED_SCRIPT = /(?=[\p{L}\p{M}]*\p{Script=Latin})(?=[\p{L}\p{M}]*[\p{Script=Cyrillic}\p{Script=Greek}])[\p{L}\p{M}]+/u;
+
+  /** The separator between parts: a pipe, ASCII or full-width, with any spaces around it. */
+  static SEPARATOR = /\s*[|｜]\s*/;
 
   /**
    * Links, whose digits are not a phone number: any http(s) link, and a link without the
@@ -68,24 +98,30 @@ export class ReleasePolicy {
   }
 
   /**
-   * Split a card into its three parts.
+   * Split a card into its parts.
    *
    * :param card: The normalized card.
-   * :return: The headline, claim and source, each "" when missing, and whether the
-   *     "Claim:" and "Source:" labels were there.
+   * :return: The headline, claim and source, each "" when missing; whether the "Claim:"
+   *     and "Source:" labels were there; whether the card is exactly headline, claim and
+   *     source in that order; and the text of any other part, which the rules still read.
    */
   static parse(card) {
-    const parts = card.split(" | ");
-    const headline = (parts[0] || "").trim();
-    const claimPart = parts.find((part) => /^claim:/i.test(part.trim())) || "";
-    const sourcePart = parts.find((part) => /^source:/i.test(part.trim())) || "";
+    const parts = card.split(ReleasePolicy.SEPARATOR);
+    const claimLabel = /^claim\s*:/i;
+    const sourceLabel = /^source\s*:/i;
+    const headline = claimLabel.test(parts[0]) || sourceLabel.test(parts[0]) ? "" : parts[0];
+    const claimIndex = parts.findIndex((part) => claimLabel.test(part));
+    const sourceIndex = parts.findIndex((part) => sourceLabel.test(part));
+    const extra = parts.filter((part, index) => index !== claimIndex && index !== sourceIndex && !(index === 0 && headline));
     return {
       headline,
-      claim: claimPart.replace(/^\s*claim:\s*/i, "").trim(),
-      source: sourcePart.replace(/^\s*source:\s*/i, "").trim(),
-      hasClaim: Boolean(claimPart),
-      hasSource: Boolean(sourcePart),
-      partCount: parts.length,
+      claim: claimIndex < 0 ? "" : parts[claimIndex].replace(claimLabel, "").trim(),
+      source: sourceIndex < 0 ? "" : parts[sourceIndex].replace(sourceLabel, "").trim(),
+      hasClaim: claimIndex >= 0,
+      hasSource: sourceIndex >= 0,
+      inOrder: parts.length === 3 && Boolean(headline) && claimIndex === 1 && sourceIndex === 2,
+      raw: card,
+      extra: extra.join(" "),
     };
   }
 
@@ -149,6 +185,12 @@ export class ReleasePolicy {
     if (!parsed.hasSource || !parsed.source) {
       findings.push(ReleasePolicy.finding("R1", "source", "Add \"Source: <link>\", or \"Source: none\" when the claim needs no proof."));
     }
+    if (ReleasePolicy.INVISIBLE.test(parsed.raw) || ReleasePolicy.MIXED_SCRIPT.test(parsed.raw.normalize("NFKC"))) {
+      findings.push(ReleasePolicy.finding("R1", "card", "Use plain text: remove invisible characters and letters from another alphabet inside a word."));
+    }
+    if (!findings.length && !parsed.inOrder) {
+      findings.push(ReleasePolicy.finding("R1", "card", "Write exactly three parts, in this order: headline | Claim: ... | Source: ...; remove any other part."));
+    }
     return findings;
   }
 
@@ -160,9 +202,10 @@ export class ReleasePolicy {
     return [ReleasePolicy.finding("R2", "card", `Shorten the card to ${ReleasePolicy.MAX_CARD} characters or fewer; it is ${text.length}.`)];
   }
 
-  /** R3: a number or a comparison comes with a link to its proof. */
+  /** R3: a number or a comparison, in any part but the source, comes with a link to its proof. */
   static checkMeasuredClaim(parsed) {
-    if (!ReleasePolicy.MEASURED_CLAIM.test(parsed.claim)) {
+    const text = [parsed.headline, parsed.claim, parsed.extra].join(" | ").normalize("NFKC");
+    if (!ReleasePolicy.MEASURED_CLAIM.test(text)) {
       return [];
     }
     if (ReleasePolicy.LINK.test(parsed.source)) {
@@ -174,8 +217,8 @@ export class ReleasePolicy {
   /** R4: no promises the product cannot keep. */
   static checkPromises(parsed) {
     const findings = [];
-    for (const [field, value] of [["headline", parsed.headline], ["claim", parsed.claim]]) {
-      if (ReleasePolicy.PROMISE.test(value)) {
+    for (const [field, value] of [["headline", parsed.headline], ["claim", parsed.claim], ["card", parsed.extra]]) {
+      if (ReleasePolicy.PROMISE.test(value.normalize("NFKC"))) {
         findings.push(ReleasePolicy.finding("R4", field, "Remove the promise (such as \"guaranteed\" or \"100%\"); say what was tested instead."));
       }
     }
@@ -184,8 +227,9 @@ export class ReleasePolicy {
 
   /** R5: no email addresses or phone numbers on a public card. */
   static checkPersonalData(text) {
-    const withoutLinks = text.replace(/https?:\/\/\S+/gi, "");
-    const digitsLeft = text.replace(ReleasePolicy.LINKS, "").replace(ReleasePolicy.ISO_DATE, "");
+    const plain = text.normalize("NFKC");
+    const withoutLinks = plain.replace(/https?:\/\/\S+/gi, "");
+    const digitsLeft = plain.replace(ReleasePolicy.LINKS, "").replace(ReleasePolicy.NOT_PHONE, "");
     if (ReleasePolicy.EMAIL.test(withoutLinks) || ReleasePolicy.PHONE.test(digitsLeft)) {
       return [ReleasePolicy.finding("R5", "card", "Remove the email address or phone number: release cards are public.")];
     }

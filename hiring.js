@@ -106,9 +106,9 @@ export class Hiring {
   static LOOPBACK_HOSTS = ["localhost", "127.0.0.1", "[::1]"];
 
   /**
-   * The contractors hired when the page opens. Both were graded by the live interview on
-   * 2026-12-14 (contractor-probe, step 3): Review Desk qualified as Reviewer with rules
-   * 2026-12-15.2, Rayo qualified as Recruiter. The hiring board interviews again on load.
+   * The contractors hired when the page opens. Both were graded by the live interview
+   * (contractor-probe): Review Desk qualified as Reviewer with rules 2026-12-15.4, Rayo
+   * qualified as Recruiter. The hiring board interviews again on load.
    */
   static DEFAULT_HIRES = {
     reviewer: {
@@ -117,7 +117,7 @@ export class Hiring {
       origin: "https://review.whyiyhw.com",
       bridgeUrl: "https://review.whyiyhw.com/bridge/action-bridge.html",
       tier: "qualified",
-      policyVersion: "2026-12-15.2",
+      policyVersion: "2026-12-15.4",
       interviewedAt: "2026-12-14T18:26:23.982Z",
     },
     recruiter: {

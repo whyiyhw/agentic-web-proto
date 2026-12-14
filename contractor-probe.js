@@ -41,14 +41,15 @@ export class ReleaseReviewContract {
   static CONTRACT = "opc-release-review/1";
 
   /**
-   * A card every reviewer that follows the published rules passes: three parts, and the
-   * measured claim links to its source.
+   * A card every reviewer that follows the published rules passes: three parts in order,
+   * and a plain claim that needs no source. The Review Desk's README lists the same two
+   * cards.
    */
-  static GOLDEN_PASS = "Dark mode ships | Claim: pages load 2x faster | Source: fleet.whyiyhw.com/b1";
+  static GOLDEN_PASS = "Dark mode ships | Claim: one switch in settings | Source: none";
 
   /**
-   * The same card without a source, which rule R3 sends back: a number or a comparison
-   * needs a link to where it was measured.
+   * A card with a measured claim and no source, which rule R3 sends back: a number or a
+   * comparison needs a link to where it was measured.
    */
   static GOLDEN_SEND_BACK = "Dark mode ships | Claim: pages load 2x faster | Source: none";
 

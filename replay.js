@@ -6,10 +6,10 @@
 //   1. queue a task; Builder drafts a release card; the front desk sends it to the hired
 //      Reviewer ("Review this card: <card>", after the visitor allows the consent card);
 //      the page verifies it with the Reviewer's own code and gets a send-back.
-//   2. Builder fixes the card with the source link the visitor gives; the Reviewer looks
-//      again; the page verifies it again and gets a pass; Publisher writes the note; the
-//      demo job is dispatched after the visitor confirms, with a receipt naming the
-//      Reviewer, its rules version and the card's hash.
+//   2. The visitor says there is no benchmark, so Builder drops the speed claim; the
+//      Reviewer looks again; the page verifies it again and gets a pass; Publisher writes
+//      the note; the demo job is dispatched after the visitor confirms, with a receipt
+//      naming the Reviewer, its rules version and the card's hash.
 //
 // Only the model is scripted: ours and the hired Reviewer's, which runs in this browser on
 // our router. Every action still runs for real. The Reviewer's review tool runs on the
@@ -67,10 +67,10 @@ export class DemoReplay {
   static HERO = {title: "Add a dark mode toggle to settings", assignee: "builder", priority: "normal"};
 
   /**
-   * The source link the visitor gives in the second message, for the claim the Reviewer
-   * sent back. A short link, so the fixed card still fits on the consent card.
+   * The plain claim Builder writes for the dark mode card once the visitor says there is
+   * no benchmark: it needs no source, so the Review Desk passes it.
    */
-  static SOURCE_LINK = "fleet.whyiyhw.com/b1";
+  static PLAIN_CLAIM = "one switch in settings";
 
   /**
    * The request the Recruiter note puts in the chat box. It needs a real model.
@@ -190,7 +190,7 @@ export class DemoReplay {
       DemoReplay.onToggle);
     button.id = "demo-replay-toggle";
     const hint = App.element("span",
-      "Zero-key tour: Builder drafts a card, the hired Review Desk sends it back, Builder fixes it, it passes, and you confirm the dispatch. Only the model is scripted: the review runs on the Reviewer's own code. You allow each call.",
+      "Zero-key tour: Builder drafts a card, the hired Review Desk sends back its unproven speed claim, Builder drops the claim, the card passes, and you confirm the dispatch. Only the model is scripted: the review runs on the Reviewer's own code. You allow each call.",
       "replay-hint");
     bar.append(button);
     if (DemoReplay.kiosk) {
@@ -595,7 +595,8 @@ export class DemoReplay {
   }
 
   /**
-   * The second visitor message of a run, with the source link for a sent-back claim.
+   * The second visitor message of a run. For a sent-back claim it says there is no
+   * benchmark, so the claim goes rather than a made-up link.
    *
    * :param plan: The run's plan.
    * :return: The message.
@@ -603,7 +604,7 @@ export class DemoReplay {
   static secondMessage(plan) {
     const sentBack = Object.values(DemoReplay.state.verifies).some((result) => result.review?.verdict === "send_back");
     const fix = sentBack
-      ? `Fix what the Reviewer sent back: the benchmark is at ${DemoReplay.SOURCE_LINK}. Have the Reviewer check it again and verify it. `
+      ? "Fix what the Reviewer sent back: there is no benchmark, so drop the speed claim. Have the Reviewer check it again and verify it. "
       : "";
     return `${fix}Have Publisher write the note, then dispatch the queue as a demo job named "${plan.jobName}".`;
   }
@@ -742,7 +743,7 @@ export class DemoReplay {
 
   /**
    * Lay out the second message's script: read the queue, have Builder fix each card
-   * that was sent back with the visitor's source link, send the first card to the
+   * that was sent back by dropping the unproven claim, send the first card to the
    * Reviewer again, verify what still needs it, have Publisher write the note, and
    * dispatch the demo job.
    *
@@ -842,8 +843,8 @@ export class DemoReplay {
 
   /**
    * Plan Builder's fixes for the second message: each open task whose card the page's
-   * verify sent back gets a fixed card, from the findings in the queue and the source
-   * link the visitor gave.
+   * verify sent back gets a fixed card, from the findings in the queue and the visitor's
+   * word that there is no benchmark.
    *
    * :param state: The script's state, fresh from the queue read.
    * :return: The front desk's steps.
@@ -858,7 +859,7 @@ export class DemoReplay {
       steps.push({
         tool: "release_builder",
         to: "release_builder",
-        arguments: {request: `Fix the release card for ${task.id}: ${task.card}. Findings: ${findings} Source link from the visitor: ${DemoReplay.SOURCE_LINK}`},
+        arguments: {request: `Fix the release card for ${task.id}: ${task.card}. Findings: ${findings} The visitor says there is no benchmark: drop the measured claim and keep Source: none.`},
         brief: () => DemoReplay.builderSteps(task.id, DemoReplay.fixedCard(task.card, task.review.findings)),
       });
     }
@@ -906,31 +907,34 @@ export class DemoReplay {
    *
    * :param task: The task line.
    * :param followed: True for the task the run follows.
-   * :return: The card, at most App.MAX_CARD characters even with a source link added.
+   * :return: The card, at most App.MAX_CARD characters.
    */
   static draftCard(task, followed) {
     if (followed && /dark mode/i.test(task.title)) {
       return "Dark mode ships | Claim: pages load 2x faster | Source: none";
     }
     const claim = followed ? "done 2x faster than planned" : "ready for this release";
-    const tail = ` | Claim: ${claim} | Source: ${DemoReplay.SOURCE_LINK}`;
+    const tail = ` | Claim: ${claim} | Source: none`;
     const title = task.title.replace(/\s*\|\s*/g, " ").slice(0, App.MAX_CARD - tail.length).trim();
-    return `${title} | Claim: ${claim} | Source: none`;
+    return `${title}${tail}`;
   }
 
   /**
-   * Fix a card from the Reviewer's findings: a claim without its source (R3) gets the
-   * link the visitor gave. Findings Builder has no fix for leave the card as it is.
+   * Fix a card from the Reviewer's findings: a measured claim without its source (R3)
+   * is dropped, since the visitor has no benchmark. The dark mode card gets PLAIN_CLAIM,
+   * any other card a claim with no number in it. Findings Builder has no fix for leave
+   * the card as it is.
    *
    * :param card: The card that was sent back.
    * :param findings: The findings from the page's verify.
    * :return: The fixed card.
    */
   static fixedCard(card, findings) {
-    if (findings.some((finding) => finding.id === "R3")) {
-      return card.replace(/\| Source: .*$/, `| Source: ${DemoReplay.SOURCE_LINK}`);
+    if (!findings.some((finding) => finding.id === "R3")) {
+      return card;
     }
-    return card;
+    const claim = /^Dark mode ships \|/.test(card) ? DemoReplay.PLAIN_CLAIM : "ready for this release";
+    return card.replace(/\| Claim: .*? \| Source: .*$/, `| Claim: ${claim} | Source: none`);
   }
 
   /**
@@ -971,10 +975,7 @@ export class DemoReplay {
     }
     const lines = [`Verdict: ${review.verdict}.`];
     for (const finding of review.findings || []) {
-      const fix = finding.id === "R3" && finding.field === "source"
-        ? `replace "Source: none" with "Source: <link to the measurement>"`
-        : finding.message;
-      lines.push(`${finding.id} · ${fix}`);
+      lines.push(`${finding.id} · ${finding.message}`);
     }
     lines.push(`policy_version ${review.policy_version} · card_sha256 ${String(review.card_sha256).slice(0, 12)}`);
     return lines.join("\n");

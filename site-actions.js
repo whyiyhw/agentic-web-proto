@@ -195,7 +195,7 @@ class SiteActions {
           card: {
             type: "string",
             maxLength: 400,
-            description: "The release card, such as: Dark mode ships | Claim: pages load 2x faster | Source: fleet.whyiyhw.com/b1",
+            description: "The release card, such as: Dark mode ships | Claim: one switch in settings | Source: none",
           },
         },
       },

@@ -119,8 +119,8 @@ Once the gate is open, the visitor confirms the dispatch in the page's dialog. T
 names the Reviewer's origin, the rules version and each card's hash.
 
 The work loop is: queue a task → Builder drafts the card → the Reviewer sends it back with
-a finding (such as R3: a number needs a source) → Builder fixes it → the page verifies the
-pass → the visitor confirms the dispatch. The send-back and the re-review are two visitor
+a finding (such as R3: a number needs a source) → Builder adds a source or drops the claim →
+the page verifies the pass → the visitor confirms the dispatch. The send-back and the re-review are two visitor
 messages, to stay inside the runtime's per-message limits.
 
 ## Linked sites
@@ -189,7 +189,7 @@ and its network gives that action to an agent.
 
 | Position | Contract | Bridge action | What the interview checks |
 | --- | --- | --- | --- |
-| Reviewer | `opc-release-review/1` | `review_release_card` | Two fixed work samples: a card that must pass, and the same card without a source, which must be sent back under R3. Each answer must carry the contract name, a `card_sha256` equal to the page's own hash, and a `policy_version`. |
+| Reviewer | `opc-release-review/1` | `review_release_card` | Two fixed work samples, the same two the Review Desk's README lists: `Dark mode ships \| Claim: one switch in settings \| Source: none` must pass, and `Dark mode ships \| Claim: pages load 2x faster \| Source: none` must be sent back with an R3 finding. Each answer must carry the contract name, a `card_sha256` equal to the page's own hash, and a `policy_version`. |
 | Recruiter | `agentic-web-search/0` | `search_agentic_web` | The action is shared and wired to an agent. A sample search must return results that each have a `networkUrl`. |
 
 **Reviewer, `opc-release-review/1`.** Input `{card}`. Output
@@ -254,8 +254,11 @@ official directory on 2026-12-14, 81 of 129 sites were legacy networks.
 
 ## Demo Replay and kiosk
 
-**▶ Demo Replay** runs the work loop with no API key. Only the model is scripted. Page
-actions run for real, the Reviewer's verdicts come from Review Desk's real bridge, and the
+**▶ Demo Replay** runs the work loop with no API key, in two visitor messages. In the first,
+Builder drafts `Dark mode ships | Claim: pages load 2x faster | Source: none` and the
+Reviewer sends it back under R3. In the second, the visitor says there is no benchmark, so
+Builder drops the claim and saves `Dark mode ships | Claim: one switch in settings | Source: none`,
+which passes. Only the model is scripted. Page actions run for real, the Reviewer's verdicts come from Review Desk's real bridge, and the
 visitor still allows each consent card and confirms each dialog. Replay replaces `chat` on
 the LLM client's prototype. That covers this site's agents and the clients the runtime
 builds for hired sites, so no request reaches the model proxy. Turning Replay off restores
