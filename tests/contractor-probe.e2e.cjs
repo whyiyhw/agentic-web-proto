@@ -237,6 +237,8 @@ class ProbeE2e {
       runs.push([label, url, position, tier, diagnostics, { workSamples: false }]);
     }
     runs.push(["Rayo as recruiter, with the search work sample", LIVE[1][1], "recruiter", "qualified", [], { workSamples: true }]);
+    // Our own Review Desk: its golden-card work samples are pure code on the desk's bridge.
+    runs.push(["Review Desk as reviewer, with the golden cards", "https://review.whyiyhw.com/review_desk", "reviewer", "qualified", [], { workSamples: true }]);
     for (const [label, url, position, tier, diagnostics, extra] of runs) {
       const report = await ProbeE2e.probe(page, url, position, extra);
       const problem = ProbeE2e.compare(report, tier, diagnostics, null);

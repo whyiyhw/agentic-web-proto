@@ -1,4 +1,4 @@
-// Test fixture: a copy of opc-review-desk/policy.js (ReleasePolicy, version 2026-12-15.1),
+// Test fixture: a copy of opc-review-desk/policy.js (ReleasePolicy, version 2026-12-15.2),
 // so the fixture reviewer answers exactly as the Review Desk does. Do not edit it here.
 
 // The Review Desk's rules for release cards. Code decides the verdict; the desk's agent
