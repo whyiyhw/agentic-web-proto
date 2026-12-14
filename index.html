@@ -122,9 +122,14 @@
           <p>The site's self-declaration: which agent network it publishes, which model powers it and which peers it allows. Judges read this first to see what the site promises to any agent that arrives.</p>
           <pre data-spec-file="agent-manifest.json">Loading…</pre>
         </section>
+        <section class="spec-file" aria-labelledby="spec-hocon-title">
+          <h3 id="spec-hocon-title">opc_fleet_console.hocon</h3>
+          <p>The org chart as code: the one public source file that defines the whole fleet — each agent's role, instructions, tools and who it may hand work to. Fork this file and you fork the team.</p>
+          <pre data-spec-file="opc_fleet_console.hocon">Loading…</pre>
+        </section>
         <section class="spec-file" aria-labelledby="spec-network-title">
           <h3 id="spec-network-title">opc_fleet_console.network.json</h3>
-          <p>The compiled agent network this page actually boots: every agent's instructions, tools and partner rules, built from the public HOCON file. This is the behavior contract, word for word.</p>
+          <p>The same network compiled from the HOCON file above by the official build script. This is the file the page actually boots: the behavior contract, word for word.</p>
           <pre data-spec-file="opc_fleet_console.network.json">Loading…</pre>
         </section>
         <section class="spec-file" aria-labelledby="spec-links-title">

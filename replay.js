@@ -4,9 +4,10 @@
 // delivery loop run: queue → start → review → send-back with feedback → fix → done →
 // dispatch receipt. Every change still goes through the page's real actions, and the
 // irreversible dispatch waits for a person: at the demo job the replay pauses on the
-// page's standard confirmation dialog until the visitor confirms or declines. The
-// "Auto-confirm dispatch" checkbox in the replay bar opts out of that pause for
-// unattended demos — off by default, so a human still presses confirm.
+// page's standard confirmation dialog until the visitor confirms or declines. Only in
+// kiosk mode (?kiosk=1 in the address, for unattended booth recordings) does the replay
+// bar offer an "Auto-confirm dispatch" checkbox, off even then. The public page never
+// shows it and never touches the runtime's confirmation hook.
 //
 // Turn it on with the ▶ Demo Replay button in the intro, or with ?replay=1 in the
 // address, which also starts the default run. The one-click presets (script.js) queue
@@ -77,6 +78,13 @@ export class DemoReplay {
   static autoConfirmEnabled = false;
 
   /**
+   * Whether the page was opened in kiosk mode (?kiosk=1), the only mode that offers
+   * the Auto-confirm checkbox. Set by start(). On the public page it stays false, so
+   * the confirmation hook is left exactly as the runtime and site.js set it.
+   */
+  static kiosk = false;
+
+  /**
    * The page state the script reads and keeps fresh from tool results: queue version,
    * task lines, the job receipt, the metrics, and the task the walk follows.
    */
@@ -102,6 +110,7 @@ export class DemoReplay {
     if (typeof document === "undefined" || !document.querySelector("#replay-bar")) {
       return;
     }
+    DemoReplay.kiosk = new URLSearchParams(location.search).get("kiosk") === "1";
     DemoReplay.renderBar();
     document.addEventListener("opc:preset", DemoReplay.onPreset);
     if (!AssistantMount.engine) {
@@ -118,8 +127,8 @@ export class DemoReplay {
   }
 
   /**
-   * Fill the replay bar in the intro with its button, the auto-confirm checkbox and
-   * the hint.
+   * Fill the replay bar in the intro with its button and the hint, plus the
+   * auto-confirm checkbox in kiosk mode only.
    */
   static renderBar() {
     const bar = document.querySelector("#replay-bar");
@@ -132,7 +141,11 @@ export class DemoReplay {
     const hint = App.element("span",
       "Judges' zero-key tour: a scripted model walks a task through the review loop, then pauses at the dispatch for your own confirmation. No key, nothing sent to a provider.",
       "replay-hint");
-    bar.append(button, DemoReplay.autoConfirmToggle(), hint);
+    bar.append(button);
+    if (DemoReplay.kiosk) {
+      bar.append(DemoReplay.autoConfirmToggle());
+    }
+    bar.append(hint);
   }
 
   /**
@@ -269,10 +282,12 @@ export class DemoReplay {
    * Sit in on the demo job's confirmation while Replay is on: the page's own dialog
    * opens as usual and the replay pauses there for the visitor's answer. When the
    * Auto-confirm checkbox is ticked, this presses the confirm button after a short
-   * look, so an unattended run needs no clicks. Nothing here runs when Replay is off.
+   * look, so an unattended run needs no clicks. Nothing here runs when Replay is off,
+   * and nothing is patched outside kiosk mode: there the page's own hook already
+   * opens the dialog and waits for the visitor.
    */
   static patchConfirm() {
-    if (DemoReplay.originalReview) {
+    if (!DemoReplay.kiosk || DemoReplay.originalReview) {
       return;
     }
     const engine = DemoReplay.engine;
