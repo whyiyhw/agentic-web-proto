@@ -16,6 +16,7 @@
  *                                   metadata.sample_queries, llm_config.model_name,
  *                                   max_steps, tools[] with agent/toolbox entries;
  *                                   every agent ref resolves (website_* -> agentTools,
+ *                                   link slots -> link_slots, used by some agent,
  *                                   others -> agent entries or external URLs)
  *   4. cross-file consistency       network name vs hocon file name, manifest
  *                                   sample_queries vs network metadata.sample_queries,
@@ -456,12 +457,17 @@ for (const target of networkTargets) {
     `network "${target.name}" front man "${frontMan ?? ""}" is a tool entry`,
     frontMan === undefined ? "manifest entry declares no front_man" : frontMan);
 
-  // reference resolution: website_* -> agentTools; http(s)|/ -> external; else agent entry
+  // reference resolution: website_* -> agentTools; http(s)|/ -> external; a declared
+  // link slot -> bound at runtime (the hiring board binds it); else agent entry
   const refProblems = [];
   const websiteRefs = new Set();
+  const linkSlots = new Set(isObj(net.link_slots) ? Object.keys(net.link_slots) : []);
+  const usedSlots = new Set();
   for (const agent of agentEntries) {
     for (const ref of isArr(agent.tools) ? agent.tools : []) {
-      if (ref.startsWith("website_")) {
+      if (linkSlots.has(ref)) {
+        usedSlots.add(ref);
+      } else if (ref.startsWith("website_")) {
         websiteRefs.add(ref);
         if (!agentTools.has(ref.slice("website_".length))) {
           refProblems.push(`${agent.name} references "${ref}" but it is absent from actions.agentTools`);
@@ -485,6 +491,11 @@ for (const target of networkTargets) {
     refProblems.length === 0
       ? `${websiteRefs.size} website_* reference(s) resolved`
       : refProblems.join(" | "));
+  if (linkSlots.size > 0) {
+    const unused = [...linkSlots].filter((slot) => !usedSlots.has(slot));
+    report(unused.length === 0, `network "${target.name}" every link slot is in some agent's tools`,
+      unused.length === 0 ? [...linkSlots].join(", ") : `unused: ${unused.join(", ")}`);
+  }
 }
 
 // ---------------------------------------------------------------------------
