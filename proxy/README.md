@@ -90,4 +90,4 @@ NO_PROXY=127.0.0.1,localhost npx wrangler dev --port 8789 --persist-to /tmp/opc-
 
 - 花费上限：除代理限流外，在上游账号侧也设硬性月度上限；代理的 daily cap 是第一道闸
 - key 永不进前端、不进日志（本实现已保证）；日志只记请求元数据
-- `OPC_CORS_ORIGIN` 已收紧为站点 origin `https://fleet.whyiyhw.com`（站点由 `scripts/deploy-pages.sh` 部署）。注意 CORS 只挡浏览器，不挡 curl——花费的真正闸门是 DO 限流 + 上游账号上限
+- `OPC_CORS_ORIGIN` 已收紧为两个站点 origin：`https://fleet.whyiyhw.com`（`scripts/deploy-pages.sh` 部署）与 `https://review.whyiyhw.com`（Review Desk，独立仓库 opc-review-desk）；两站共用同一套限流与每日上限。注意 CORS 只挡浏览器，不挡 curl——花费的真正闸门是 DO 限流 + 上游账号上限
