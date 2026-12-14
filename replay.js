@@ -181,6 +181,9 @@ export class DemoReplay {
     }
     if (DemoReplay.engine && DemoReplay.originalReview) {
       DemoReplay.engine.onActionConfirm = DemoReplay.originalReview;
+      // 清掉引用：下次 turnOn 时 patchConfirm 的防重复守卫靠它判断是否需要
+      // 重新挂确认钩子。留着会导致重开 Replay 后卡在确认框等人工点击（E2E 发现）。
+      DemoReplay.originalReview = null;
     }
     const button = document.querySelector("#demo-replay-toggle");
     if (button) {
