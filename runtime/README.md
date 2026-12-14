@@ -198,6 +198,8 @@ Added files:
   shows. It says what happened and what the visitor can do, such as "has reached its
   limit (HTTP 429)" and where to choose another provider, then adds the first sentence of
   the provider's own message. It leaves out HTML error pages.
+  It removes the visitor's key from the message and from the reply the trace keeps, in
+  case the provider repeats it.
 - `trusted-types.js` holds the runtime's one Trusted Types policy, `agentify-website`. It
   returns each string unchanged. That is safe because the runtime escapes every value it
   puts in its own HTML, cleans a model's HTML with `renderSafeHtml`, keeps the pages it
