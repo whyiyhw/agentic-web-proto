@@ -4,7 +4,7 @@
 // reviewDetails() below uses App, the class the page script exports. This is the URL
 // index.html loads it from, so both share the one page object.
 import { App } from "./script.js";
-import { Hiring } from "./hiring.js";
+import { Hiring, HiringBoard } from "./hiring.js";
 import { ChatFollow } from "./chat-follow.js";
 
 /**
@@ -59,6 +59,13 @@ export class AssistantMount {
       booted.engine.onActionConfirm = AssistantMount.review;
       AssistantMount.defaultConsent = booted.engine.onConsent;
       booted.engine.onConsent = AssistantMount.consent;
+      // Never hire from the chat. A hired site's own link slots (Rayo has one) call back
+      // into this hook; the runtime's default would ask the visitor for a URL in our chat
+      // and allow that whole origin. Positions are filled on the hiring board only.
+      booted.engine.onLinkRequired = async () => null;
+      // Each visitor message starts with the runtime's "run" span.
+      booted.engine.trace.addEventListener("event", AssistantMount.onTrace);
+      HiringBoard.attach(booted.engine);
       // The chat grows with the page, so the page scrolls to show new messages.
       ChatFollow.start(document.querySelector("#agent-app"));
       const needsKey = AssistantMount.needsKey(booted.engine);
@@ -151,22 +158,103 @@ export class AssistantMount {
   }
 
   /**
-   * Ask the visitor, with the runtime's consent card, whether to contact a partner site.
+   * Ask the visitor, with the runtime's consent card, whether to contact a partner site,
+   * within the hired contractor's budget (hiring.js). A contractor at its limit gets no
+   * card: the call is declined at once, recorded for get_hiring_state's
+   * blocked_this_turn, and the page says why above the chat and on the contractor's box,
+   * since the runtime tells the model only that the visitor declined. The visitor's
+   * "Allow" uses one call; "Decline" uses none. Demo Replay's scripted calls use none.
    * Focus the card while it waits, then put focus back in the chat.
    *
    * :param info: What the card shows, such as the partner's label and host and the request.
-   * :return: The card's answer, unchanged: "allow", "always" or "decline". The runtime
-   *   allows the call when this returns nothing.
+   * :return: "allow" or "decline". "always" from the card becomes "allow": the runtime
+   *   remembers "always" per origin and would never ask again, so the budget would stop
+   *   counting.
    */
   static async consent(info) {
+    const hired = info.kind === "network" ? Hiring.contractorByHost(info.peerOrigin) : null;
+    const counted = hired !== null && !(await AssistantMount.replaying());
+    const origin = hired === null ? "" : hired.contractor.origin;
+    if (counted) {
+      HiringBoard.noteEstimate(origin, info.est);
+      const budget = Hiring.budget(origin);
+      if (budget.used >= budget.limit) {
+        // At the limit charge() counts nothing; it records the block and gives the reason.
+        AssistantMount.showBlocked(hired, Hiring.charge(origin).reason);
+        return "decline";
+      }
+    }
     // defaultConsent() adds the card at once. The card has no role, and the stylesheet
     // hides the status line while it waits, so name the card and focus its title.
     const answer = AssistantMount.defaultConsent(info);
     AssistantMount.focusConsentCard();
-    const decision = await answer;
+    let decision = await answer;
     // Answering the card removes its buttons, so focus may fall to the page body.
     AssistantMount.keepFocusInChat();
+    if (decision === "always") {
+      decision = "allow";
+    }
+    if (decision === "allow" && counted) {
+      const charged = Hiring.charge(origin);
+      if (!charged.ok) {
+        // Another call used the last one while this card was open.
+        AssistantMount.showBlocked(hired, charged.reason);
+        return "decline";
+      }
+    }
     return decision;
+  }
+
+  /**
+   * Tell whether Demo Replay (replay.js) is scripting the model, so a partner call is
+   * part of the replay and uses no budget. replay.js imports this file, so it is loaded
+   * here when asked; a page without it is never replaying.
+   *
+   * :return: A promise of true while Replay is on or a replay run is still going.
+   */
+  static async replaying() {
+    try {
+      const { DemoReplay } = await import("./replay.js");
+      return DemoReplay.enabled || DemoReplay.busy;
+    } catch (error) {
+      return false;
+    }
+  }
+
+  /**
+   * Say above the chat that the page stopped a call to a contractor before consent. The
+   * contractor's box on the hiring board says it too. The line clears with the next
+   * visitor message.
+   *
+   * :param hired: {position, contractor} from Hiring.contractorByHost().
+   * :param reason: The block's reason, such as "Budget reached (3/3) — call blocked
+   *   before consent".
+   */
+  static showBlocked(hired, reason) {
+    const line = document.querySelector("#hiring-status");
+    if (line) {
+      line.textContent = `${reason}: ${hired.contractor.name} (${new URL(hired.contractor.origin).host}), the hired ${Hiring.POSITIONS[hired.position].title}. Nothing was sent.`;
+      line.hidden = false;
+    }
+  }
+
+  /**
+   * Start each visitor message afresh: the calls blocked in the last one no longer
+   * apply, so get_hiring_state's blocked_this_turn and the line above the chat clear.
+   *
+   * :param event: The runtime trace's "event"; a "run" span starts each message.
+   */
+  static onTrace(event) {
+    const span = event.detail || {};
+    if (span.kind !== "run" || span.phase !== "start") {
+      return;
+    }
+    Hiring.startTurn();
+    const line = document.querySelector("#hiring-status");
+    if (line) {
+      line.hidden = true;
+      line.textContent = "";
+    }
   }
 
   /**
@@ -368,6 +456,9 @@ export class AssistantMount {
 }
 
 // Boot only in a browser. Node tests import this file to check the dialog's words.
+// The hiring board renders and starts its interviews at once; the runtime joins it when
+// it has booted.
 if (typeof window !== "undefined") {
+  HiringBoard.start();
   await AssistantMount.start();
 }
