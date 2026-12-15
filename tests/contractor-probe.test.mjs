@@ -450,14 +450,23 @@ test("review #20 & #33: a candidate on the visitor's own machine needs a page on
     "https://0.0.0.0/any_net",
     "https://[::ffff:127.0.0.1]/any_net",
     "https://[::127.0.0.1]/any_net",
+    "https://[::0.0.0.2]/any_net",
+    "https://[::0.0.1.2]/any_net",
+    "https://[::ffff:0:127.0.0.1]/any_net",
     "https://[::]/any_net",
   ]) {
     const { report } = await ContractorProbe.inspect(url, options({ allowLoopback: false }));
     assert.equal(report.tier, "unreachable", url);
     assert.match(check(report, "url").detail, /visitor's own machine/);
   }
-  const notLocal = await ContractorProbe.inspect("https://notlocalhost.example/any_net", options({ allowLoopback: false }));
-  assert.equal(check(notLocal.report, "url").ok, true);
+  for (const url of [
+    "https://notlocalhost.example/any_net",
+    "https://[::ffff:8.8.8.8]/any_net",
+    "https://[2001:db8::1]/any_net",
+  ]) {
+    const { report } = await ContractorProbe.inspect(url, options({ allowLoopback: false }));
+    assert.equal(check(report, "url").ok, true, url);
+  }
   // Node, and a page that is itself on this machine, may.
   const { report } = await ContractorProbe.inspect("http://localhost:8149/any_net", options({ callerOrigin: "http://127.0.0.1:8124" }));
   assert.equal(check(report, "url").ok, true);

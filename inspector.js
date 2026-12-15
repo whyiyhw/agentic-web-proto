@@ -400,20 +400,23 @@ export class SpecInspector {
    * :param event: The Tab keydown event from the document.
    */
   static trapTab(event) {
-    const focusables = [...SpecInspector.drawer.querySelectorAll(
-      "a[href], button:not([disabled]), [tabindex]:not([tabindex='-1'])"
-    )].filter((element) => !element.closest("[hidden]"));
+    const drawer = SpecInspector.drawer;
+    const focusables = [...drawer.querySelectorAll(
+      "a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), summary, [tabindex]:not([tabindex='-1'])"
+    )].filter((element) => !element.closest("[hidden]") && element.getClientRects().length > 0);
     if (!focusables.length) {
+      event.preventDefault();
+      drawer.querySelector(".spec-head h2")?.focus();
       return;
     }
     const first = focusables[0];
     const last = focusables[focusables.length - 1];
-    const title = SpecInspector.drawer.querySelector(".spec-head h2");
     const active = document.activeElement;
-    if (event.shiftKey && (active === first || active === title || !SpecInspector.drawer.contains(active))) {
+    if (event.shiftKey && (active === first || !focusables.includes(active) || !drawer.contains(active))) {
       event.preventDefault();
       last.focus();
-    } else if (!event.shiftKey && (active === last || !SpecInspector.drawer.contains(active))) {
+    } else if (!event.shiftKey && (active === last || !drawer.contains(active)
+      || (!focusables.includes(active) && Boolean(last.compareDocumentPosition(active) & Node.DOCUMENT_POSITION_FOLLOWING)))) {
       event.preventDefault();
       first.focus();
     }
