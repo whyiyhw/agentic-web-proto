@@ -108,25 +108,35 @@ export class App {
   /**
    * Characters a reader cannot see: Unicode's default-ignorable code points (zero-width
    * spaces and joiners, variation selectors, the combining grapheme joiner, Hangul fillers),
-   * other format and control characters, private-use and unassigned code points; and a
-   * combining mark left on a Latin letter or a digit after NFC, which no keyboard writes.
-   * Inside a word ("guaran<U+034F>teed") they would hide it from the Reviewer's rules. The
-   * Review Desk sends such cards back too (R1, rules 2026-12-15.5); the page refuses them
+   * bare emoji modifiers, other format and control characters, private-use and unassigned
+   * code points; and a combining mark left on a Latin letter, digit, punctuation, symbol,
+   * separator or start of string after NFC. Hidden inside a word ("guaran<U+034F>teed")
+   * or on punctuation ("#<U+0301>1") they would hide it from the Reviewer's rules. The
+   * Review Desk sends such cards back too (R1, rules 2026-12-15.6); the page refuses them
    * first.
    */
-  static INVISIBLE = /[\p{Default_Ignorable_Code_Point}\p{Cf}\p{Cc}\p{Co}\p{Cn}]|[\p{Script=Latin}\p{Nd}]\p{M}/u;
+  static INVISIBLE = /[\p{Default_Ignorable_Code_Point}\p{Emoji_Modifier}\p{Cf}\p{Cc}\p{Co}\p{Cn}]|(?:^|[\p{Script=Latin}\p{Nd}\p{P}\p{S}\p{Z}])\p{M}/u;
 
   /**
-   * Look-alike letters: a word with at least two Latin letters and a letter of any other
-   * script ("fаster" with Cyrillic а, "gսaranteed" with Armenian ս), or a digit followed
-   * by a Cyrillic, Greek or Armenian letter ("2х"). The same test as the Review Desk's R1.
+   * SI units that pair a Latin prefix or suffix with Greek µ/μ or Ω/Ω, which are plain
+   * text when not glued into a larger word.
    */
-  static MIXED_SCRIPT = /(?=(?:[\p{L}\p{M}]*\p{Script=Latin}){2})(?=[\p{L}\p{M}]*[\p{L}--\p{Script=Latin}])[\p{L}\p{M}]+|\p{Nd}[\p{Script=Cyrillic}\p{Script=Greek}\p{Script=Armenian}]/v;
+  static SI_UNIT = /(?<![\p{L}\p{M}])(?:[kMGTmnpuµμ]?[ΩΩ]|[µμ](?:s|m|g|l|L|A|V|W|F|H|mol|bar|Hz))(?![\p{L}\p{M}])/gu;
 
   /**
-   * Emoji, with their variation selector and zero-width-joiner sequences, which are visible.
+   * Look-alike letters: a word mixing Latin with any other script ("fаster" with Cyrillic
+   * а, "nо" with Cyrillic о, "gսaranteed" with Armenian ս), or a Cyrillic/Greek/Armenian
+   * letter next to a digit (with or without a space, e.g., "2х", "2 х", "х2"). The same
+   * test as the Review Desk's R1.
    */
-  static EMOJI = /\p{Extended_Pictographic}\uFE0F?(?:\u200D\p{Extended_Pictographic}\uFE0F?)*/gu;
+  static MIXED_SCRIPT = /(?=[\p{L}\p{M}]*\p{Script=Latin})(?=[\p{L}\p{M}]*[\p{L}--\p{Script=Latin}])[\p{L}\p{M}]+|\p{Nd}[\p{Script=Cyrillic}\p{Script=Greek}\p{Script=Armenian}]|[\p{Script=Cyrillic}\p{Script=Greek}\p{Script=Armenian}]\p{Nd}|\p{Nd}\s+[\p{Script=Cyrillic}\p{Script=Greek}\p{Script=Armenian}](?![\p{L}\p{M}])|(?<![\p{L}\p{M}])[\p{Script=Cyrillic}\p{Script=Greek}\p{Script=Armenian}]\s+\p{Nd}/v;
+
+  /**
+   * Assigned emoji sequences (excluding unassigned \p{Cn} code points): pictographs with
+   * optional skin-tone modifier, variation selector and ZWJ chains; keycap sequences; and
+   * two-letter regional flags.
+   */
+  static EMOJI = /(?:[\p{Extended_Pictographic}--\p{Cn}]\p{Emoji_Modifier}?\uFE0F?(?:\u200D[\p{Extended_Pictographic}--\p{Cn}]\p{Emoji_Modifier}?\uFE0F?)*|[0-9#*]\uFE0F\u20E3|\p{Regional_Indicator}{2})/gv;
 
   /**
    * How long the direct call to the Reviewer's bridge may take, in milliseconds, for the
@@ -695,7 +705,7 @@ export class App {
       const code = chars[chars.length - 1].codePointAt(0).toString(16).toUpperCase().padStart(4, "0");
       return App.refusal(`The card has an invisible character (U+${code}). Write it in plain text, with nothing hidden.`, "card");
     }
-    const mixed = text.match(App.MIXED_SCRIPT);
+    const mixed = text.replace(App.SI_UNIT, "").match(App.MIXED_SCRIPT);
     if (mixed) {
       return App.refusal(`"${mixed[0]}" mixes letters from another alphabet into a Latin word or number. Retype it in plain Latin letters.`, "card");
     }

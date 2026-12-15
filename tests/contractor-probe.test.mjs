@@ -449,6 +449,7 @@ test("review #20 & #33: a candidate on the visitor's own machine needs a page on
     "https://127.0.0.2/any_net",
     "https://0.0.0.0/any_net",
     "https://[::ffff:127.0.0.1]/any_net",
+    "https://[::127.0.0.1]/any_net",
     "https://[::]/any_net",
   ]) {
     const { report } = await ContractorProbe.inspect(url, options({ allowLoopback: false }));

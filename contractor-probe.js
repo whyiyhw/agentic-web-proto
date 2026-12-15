@@ -203,8 +203,8 @@ export class ContractorProbe {
 
   /**
    * Tell whether a URL hostname resolves to the visitor's own machine: localhost, any
-   * *.localhost subdomain, 127.0.0.0/8, 0.0.0.0/8, [::1], [::] or an IPv4-mapped loopback
-   * address (with any trailing DNS dot stripped).
+   * *.localhost subdomain, 127.0.0.0/8, 0.0.0.0/8, [::1], [::] or an IPv4-mapped or
+   * IPv4-compatible loopback address (with any trailing DNS dot stripped).
    *
    * :param hostname: A URL's hostname, as new URL(text).hostname returns it.
    * :return: True when the host points at this machine.
@@ -218,7 +218,7 @@ export class ContractorProbe {
       return true;
     }
     return host === "[::1]" || host === "[::]"
-      || /^\[::ffff:(?:(?:7f[0-9a-f]{2}|[0-9a-f]{1,2}):[0-9a-f]{1,4}|(?:127|0)(?:\.\d{1,3}){3})\]$/.test(host);
+      || /^\[::(?:ffff:)?(?:(?:7f[0-9a-f]{2}|[0-9a-f]{1,2}):[0-9a-f]{1,4}|(?:127|0)(?:\.\d{1,3}){3})\]$/.test(host);
   }
 
   /**

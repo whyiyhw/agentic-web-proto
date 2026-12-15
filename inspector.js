@@ -408,8 +408,9 @@ export class SpecInspector {
     }
     const first = focusables[0];
     const last = focusables[focusables.length - 1];
+    const title = SpecInspector.drawer.querySelector(".spec-head h2");
     const active = document.activeElement;
-    if (event.shiftKey && (active === first || !SpecInspector.drawer.contains(active))) {
+    if (event.shiftKey && (active === first || active === title || !SpecInspector.drawer.contains(active))) {
       event.preventDefault();
       last.focus();
     } else if (!event.shiftKey && (active === last || !SpecInspector.drawer.contains(active))) {
