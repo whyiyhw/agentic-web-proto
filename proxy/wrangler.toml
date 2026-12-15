@@ -12,7 +12,7 @@ OPC_PROXY_UPSTREAM = "https://api.deepseek.com"
 OPC_PROXY_PASSTHROUGH_AUTH = "false"
 # 站点 origin（scripts/deploy-pages.sh 部署到 fleet.whyiyhw.com）；多个用逗号分隔
 OPC_CORS_ORIGIN = "https://fleet.whyiyhw.com,https://review.whyiyhw.com"
-OPC_RATE_PER_MIN = "30"
+OPC_RATE_PER_MIN = "60"
 OPC_DAILY_CAP = "500"
 # 只放行网络文件里的模型（opc_fleet_console.hocon 的 llm_config.model_name，站点付费走 DeepSeek）；未配置即全部拒绝
 OPC_ALLOWED_MODELS = "deepseek-flash"

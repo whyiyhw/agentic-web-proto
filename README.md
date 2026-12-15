@@ -354,7 +354,7 @@ for the probe tests; their agent names are test data. `scripts/deploy-pages.sh` 
 only the browser bundle, from a temp folder, after `contract-check` passes.
 
 Without a key, chat messages and page data go to DeepSeek (`deepseek-flash`) through the
-site-paid proxy `https://fleet-llm.whyiyhw.com/v1` (`proxy/`). It allows each IP 30 calls a
+site-paid proxy `https://fleet-llm.whyiyhw.com/v1` (`proxy/`). It allows each IP 60 calls a
 minute and the whole site 500 calls a day. With the visitor's own key, they go to the
 provider chosen in the settings (BYOK through Otari).
 
