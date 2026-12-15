@@ -178,25 +178,77 @@ export class DemoReplay {
   }
 
   /**
-   * Fill the replay bar in the intro with its button and the hint, plus the
-   * Auto-confirm checkbox in kiosk mode only.
+   * Fill the replay bar in the intro with its toggle next to the live-AI link and the hint,
+   * plus the Auto-confirm checkbox in kiosk mode only.
    */
   static renderBar() {
     const bar = document.querySelector("#replay-bar");
-    if (!bar || bar.childElementCount) {
+    if (!bar || bar.querySelector("#demo-replay-toggle")) {
       return;
+    }
+    let actions = bar.querySelector(".replay-actions");
+    if (!actions) {
+      actions = App.element("div", undefined, "replay-actions");
+      bar.append(actions);
     }
     const button = App.button("▶ Demo Replay", "Run the scripted demo replay, no API key needed",
       DemoReplay.onToggle);
     button.id = "demo-replay-toggle";
     const hint = App.element("span",
-      "Zero-key tour: Builder drafts → Review Desk sends back its unproven speed claim → Builder drops the claim → passes & dispatches (Reviewer's own code; only the model is scripted).",
+      "Live runs DeepSeek (no key). Replay scripts the model only: Review Desk sends back its unproven speed claim → Builder drops the claim → passes & dispatches (Reviewer's own code).",
       "replay-hint");
-    bar.append(button);
+    actions.append(button);
     if (DemoReplay.kiosk) {
       bar.append(DemoReplay.autoConfirmToggle());
     }
     bar.append(hint);
+    DemoReplay.bindTryLive();
+  }
+
+  /**
+   * Enhance the static "Try live (no key)" anchor: turn off Replay if active, scroll
+   * smoothly to #assistant, focus #ns-input without interrupting scroll, and spotlight
+   * the assistant card once.
+   */
+  static bindTryLive() {
+    const cta = document.querySelector("#try-live-cta");
+    if (!cta || cta.dataset.bound) {
+      return;
+    }
+    cta.dataset.bound = "1";
+    cta.addEventListener("click", (event) => {
+      if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) {
+        return;
+      }
+      const section = document.querySelector("#assistant");
+      if (!section) {
+        return;
+      }
+      event.preventDefault();
+      if (typeof DemoReplay.turnOff === "function") {
+        DemoReplay.turnOff();
+      }
+      const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      section.scrollIntoView({behavior: reduced ? "auto" : "smooth", block: "start"});
+      history.replaceState(null, "", "#assistant");
+      const input = document.querySelector("#ns-input");
+      if (input) {
+        input.focus({preventScroll: true});
+      }
+      const card = section.querySelector(".assistant-card");
+      if (card) {
+        clearTimeout(DemoReplay._spotTimer);
+        card.classList.remove("is-spotlight");
+        void card.offsetWidth;
+        card.classList.add("is-spotlight");
+        const clear = () => {
+          clearTimeout(DemoReplay._spotTimer);
+          card.classList.remove("is-spotlight");
+        };
+        card.addEventListener("animationend", clear, {once: true});
+        DemoReplay._spotTimer = window.setTimeout(clear, 1300);
+      }
+    });
   }
 
   /**
