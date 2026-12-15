@@ -190,7 +190,7 @@ export class DemoReplay {
       DemoReplay.onToggle);
     button.id = "demo-replay-toggle";
     const hint = App.element("span",
-      "Zero-key tour: Builder drafts a card, the hired Review Desk sends back its unproven speed claim, Builder drops the claim, the card passes, and you confirm the dispatch. Only the model is scripted: the review runs on the Reviewer's own code. You allow each call.",
+      "Zero-key tour: Builder drafts → Review Desk sends back its unproven speed claim → Builder drops the claim → passes & dispatches (Reviewer's own code; only the model is scripted).",
       "replay-hint");
     bar.append(button);
     if (DemoReplay.kiosk) {

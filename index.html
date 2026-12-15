@@ -22,12 +22,12 @@
         <p class="eyebrow">One Person Company · hired agent sites</p>
         <h1 id="welcome">Hire other people's<br>agent websites</h1>
         <p>Staff a one-person company with other people's agent websites: probe their real tools before hiring, cap each contractor's calls, and let only verifiable work unlock a release.</p>
-        <p id="demo-note" class="demo-note">Developer demo — dispatches are simulated, with no real runs, deployments or costs.</p>
         <div id="replay-bar" class="replay-bar"></div>
+        <p id="demo-note" class="demo-note">Developer demo — dispatches are simulated, with no real runs, deployments or costs.</p>
       </section>
       <section id="hiring" class="hiring" aria-labelledby="hiring-heading">
         <h2 id="hiring-heading">Hiring board</h2>
-        <p id="hiring-note" class="hiring-note">Each box is an origin. This site keeps Builder and Publisher; the Reviewer and the Recruiter are other people's sites, bound by link. Every candidate is interviewed first: the page reads its public files and asks its bridge which tools it really shares. Each hired site takes at most 3 calls a visit, and you agree to each one. A line lights up while a call runs.</p>
+        <p id="hiring-note" class="hiring-note">Each box is an origin. Candidates are interviewed on their live bridge before hiring, capped at 3 calls a visit, with your consent on each.</p>
         <div id="hiring-board" class="hiring-board">
           <p class="demo-note">Loading the hiring board…</p>
         </div>
@@ -87,7 +87,7 @@
         <p class="eyebrow">Dispatched</p>
         <h2 id="confirmation-heading">Demo job received!</h2>
         <p id="job-summary"></p>
-        <p id="job-review"></p>
+        <div id="job-review" class="receipt-proof"></div>
         <p>This confirmation is simulated. Refreshing the page clears it.</p>
       </section>
       <section id="about" class="visit" aria-labelledby="about-heading">
@@ -126,49 +126,60 @@
     <aside id="spec-drawer" class="spec-drawer" role="dialog" aria-modal="true" aria-labelledby="spec-drawer-title" hidden>
       <div class="spec-head">
         <h2 id="spec-drawer-title" tabindex="-1">Spec Inspector</h2>
-        <button type="button" class="spec-close" data-spec-close>Close</button>
+        <button type="button" class="spec-close" data-spec-close aria-label="Close Spec Inspector">×</button>
       </div>
       <div class="spec-body">
         <p class="spec-conformant">This site declares itself conformant with
           <a href="https://github.com/cognizant-ai-labs/agentic-web" target="_blank" rel="noopener noreferrer">agentic-web MVP Profile 0.3</a>.</p>
-        <section class="spec-file" aria-labelledby="spec-manifest-title">
-          <h3 id="spec-manifest-title">agent-manifest.json</h3>
-          <p>The site's self-declaration: which agent network it publishes, which model powers it and which peers it allows. Judges read this first to see what the site promises to any agent that arrives.</p>
-          <pre data-spec-file="agent-manifest.json">Loading…</pre>
-        </section>
-        <section class="spec-file" aria-labelledby="spec-hocon-title">
-          <h3 id="spec-hocon-title">opc_fleet_console.hocon</h3>
-          <p>The org chart as code: the one public source file that defines the whole fleet — each agent's role, instructions, tools and who it may hand work to. Fork this file and you fork the team.</p>
-          <pre data-spec-file="opc_fleet_console.hocon">Loading…</pre>
-        </section>
-        <section class="spec-file" aria-labelledby="spec-network-title">
-          <h3 id="spec-network-title">opc_fleet_console.network.json</h3>
-          <p>The same network compiled from the HOCON file above by the official build script. This is the file the page actually boots: the behavior contract, word for word.</p>
-          <pre data-spec-file="opc_fleet_console.network.json">Loading…</pre>
-        </section>
-        <section class="spec-file spec-positions" aria-labelledby="spec-positions-title">
-          <h3 id="spec-positions-title">Positions and contracts</h3>
-          <p>The Reviewer and the Recruiter are link slots in the network, not fixed partners. links.json binds no slot: the hiring board binds each one in your browser, after an interview, and every call still needs your consent. The official build warns about link slots, since an unbound slot can make the chat ask for a URL. Here only the hiring board binds a slot and the chat never asks, so the warning is a known trade-off: it is what lets you swap the site in a position.</p>
-          <h4 class="spec-subhead">Current bindings</h4>
-          <dl id="spec-bindings" class="spec-facts">
-            <dt>Loading…</dt><dd></dd>
-          </dl>
-          <h4 class="spec-subhead">Reviewer contract: opc-release-review/1</h4>
-          <dl class="spec-facts">
-            <dt>Action</dt><dd><code>review_release_card</code>, a read action on the Reviewer's own bridge. This page calls it directly, with no model.</dd>
-            <dt>Input</dt><dd><code>{card}</code>: one line, <code>Title | Claim: … | Source: link or none</code>, 1 to 140 characters. The Review Desk sends a card over 110 back under R2; this page saves cards of at most 110.</dd>
-            <dt>Output</dt><dd><code>{contract, verdict: "pass" | "send_back", findings: [{id, field, message}], card_sha256, policy_version}</code></dd>
-            <dt>Rules version</dt><dd id="spec-rules-version">Loading…</dd>
-            <dt>Rules</dt><dd>R1 three parts in this order, in plain text · R2 at most 110 characters · R3 a number or comparison needs a source link · R4 no promises such as “guaranteed” · R5 no email or phone · R6 no all-caps headline or “!!”.</dd>
-            <dt>Implemented by</dt><dd><a href="https://review.whyiyhw.com" target="_blank" rel="noopener noreferrer">Review Desk (review.whyiyhw.com)</a>. Any site that shares this action can be hired as Reviewer.</dd>
-          </dl>
-          <pre data-spec-file="links.json">Loading…</pre>
-        </section>
-        <section class="spec-file" aria-labelledby="spec-links-title">
-          <h3 id="spec-links-title">.well-known/nsdeploy.json</h3>
-          <p>How other agent sites find this one: the deployment record under .well-known. It shows this site can be called by agents, not just visited by people.</p>
-          <pre data-spec-file=".well-known/nsdeploy.json">Loading…</pre>
-        </section>
+        <div class="spec-tabs" role="tablist" aria-label="Spec sections">
+          <button type="button" role="tab" class="spec-tab" id="spec-tab-positions" data-spec-tab="positions" aria-controls="spec-panel-positions" aria-selected="true" tabindex="0">Positions &amp; contracts</button>
+          <button type="button" role="tab" class="spec-tab" id="spec-tab-manifest" data-spec-tab="manifest" aria-controls="spec-panel-manifest" aria-selected="false" tabindex="-1">Manifest</button>
+          <button type="button" role="tab" class="spec-tab" id="spec-tab-hocon" data-spec-tab="hocon" aria-controls="spec-panel-hocon" aria-selected="false" tabindex="-1">HOCON</button>
+        </div>
+        <div class="spec-panel" role="tabpanel" id="spec-panel-positions" aria-labelledby="spec-tab-positions" data-spec-panel="positions">
+          <section class="spec-file spec-positions" aria-labelledby="spec-positions-title">
+            <h3 id="spec-positions-title">Positions and contracts</h3>
+            <p>The Reviewer and the Recruiter are link slots in the network, not fixed partners. links.json binds no slot: the hiring board binds each one in your browser, after an interview, and every call still needs your consent. The official build warns about link slots, since an unbound slot can make the chat ask for a URL. Here only the hiring board binds a slot and the chat never asks, so the warning is a known trade-off: it is what lets you swap the site in a position.</p>
+            <h4 class="spec-subhead">Current bindings</h4>
+            <dl id="spec-bindings" class="spec-facts">
+              <dt>Loading…</dt><dd></dd>
+            </dl>
+            <h4 class="spec-subhead">Reviewer contract: opc-release-review/1</h4>
+            <dl class="spec-facts">
+              <dt>Action</dt><dd><code>review_release_card</code>, a read action on the Reviewer's own bridge. This page calls it directly, with no model.</dd>
+              <dt>Input</dt><dd><code>{card}</code>: one line, <code>Title | Claim: … | Source: link or none</code>, 1 to 140 characters. The Review Desk sends a card over 110 back under R2; this page saves cards of at most 110.</dd>
+              <dt>Output</dt><dd><code>{contract, verdict: "pass" | "send_back", findings: [{id, field, message}], card_sha256, policy_version}</code></dd>
+              <dt>Rules version</dt><dd id="spec-rules-version">Loading…</dd>
+              <dt>Rules</dt><dd>R1 three parts in this order, in plain text · R2 at most 110 characters · R3 a number or comparison needs a source link · R4 no promises such as “guaranteed” · R5 no email or phone · R6 no all-caps headline or “!!”.</dd>
+              <dt>Implemented by</dt><dd><a href="https://review.whyiyhw.com" target="_blank" rel="noopener noreferrer">Review Desk (review.whyiyhw.com)</a>. Any site that shares this action can be hired as Reviewer.</dd>
+            </dl>
+            <pre data-spec-file="links.json">Loading…</pre>
+          </section>
+        </div>
+        <div class="spec-panel" role="tabpanel" id="spec-panel-manifest" aria-labelledby="spec-tab-manifest" data-spec-panel="manifest" hidden>
+          <section class="spec-file" aria-labelledby="spec-manifest-title">
+            <h3 id="spec-manifest-title">agent-manifest.json</h3>
+            <p>The site's self-declaration: which agent network it publishes, which model powers it and which peers it allows. Judges read this first to see what the site promises to any agent that arrives.</p>
+            <pre data-spec-file="agent-manifest.json">Loading…</pre>
+          </section>
+          <section class="spec-file" aria-labelledby="spec-links-title">
+            <h3 id="spec-links-title">.well-known/nsdeploy.json</h3>
+            <p>How other agent sites find this one: the deployment record under .well-known. It shows this site can be called by agents, not just visited by people.</p>
+            <pre data-spec-file=".well-known/nsdeploy.json">Loading…</pre>
+          </section>
+        </div>
+        <div class="spec-panel" role="tabpanel" id="spec-panel-hocon" aria-labelledby="spec-tab-hocon" data-spec-panel="hocon" hidden>
+          <section class="spec-file" aria-labelledby="spec-hocon-title">
+            <h3 id="spec-hocon-title">opc_fleet_console.hocon</h3>
+            <p>The org chart as code: the one public source file that defines the whole fleet — each agent's role, instructions, tools and who it may hand work to. Fork this file and you fork the team.</p>
+            <pre data-spec-file="opc_fleet_console.hocon">Loading…</pre>
+          </section>
+          <section class="spec-file" aria-labelledby="spec-network-title">
+            <h3 id="spec-network-title">opc_fleet_console.network.json</h3>
+            <p>The same network compiled from the HOCON file above by the official build script. This is the file the page actually boots: the behavior contract, word for word.</p>
+            <pre data-spec-file="opc_fleet_console.network.json">Loading…</pre>
+          </section>
+        </div>
       </div>
     </aside>
   </body>

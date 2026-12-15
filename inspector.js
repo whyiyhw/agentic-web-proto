@@ -73,9 +73,47 @@ export class SpecInspector {
     }
     SpecInspector.overlay.addEventListener("click", SpecInspector.close.bind(null));
     document.addEventListener("keydown", SpecInspector.onKeydown);
+    SpecInspector.wireTabs();
     SpecInspector.addFileTools();
     document.addEventListener("opc:hiring", SpecInspector.renderPositions);
     return true;
+  }
+
+  /**
+   * Wire the drawer's section tabs: clicking or pressing Left/Right switches which panel
+   * is shown.
+   */
+  static wireTabs() {
+    const tabs = [...SpecInspector.drawer.querySelectorAll("[data-spec-tab]")];
+    for (const tab of tabs) {
+      tab.addEventListener("click", () => SpecInspector.selectTab(tab.dataset.specTab));
+      tab.addEventListener("keydown", (event) => {
+        if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") {
+          return;
+        }
+        event.preventDefault();
+        const index = tabs.indexOf(tab);
+        const next = tabs[(index + (event.key === "ArrowRight" ? 1 : -1) + tabs.length) % tabs.length];
+        SpecInspector.selectTab(next.dataset.specTab);
+        next.focus();
+      });
+    }
+  }
+
+  /**
+   * Show one tab panel in the drawer and hide the others.
+   *
+   * :param name: The data-spec-tab value to show.
+   */
+  static selectTab(name) {
+    for (const tab of SpecInspector.drawer.querySelectorAll("[data-spec-tab]")) {
+      const active = tab.dataset.specTab === name;
+      tab.setAttribute("aria-selected", String(active));
+      tab.tabIndex = active ? 0 : -1;
+    }
+    for (const panel of SpecInspector.drawer.querySelectorAll("[data-spec-panel]")) {
+      panel.hidden = panel.dataset.specPanel !== name;
+    }
   }
 
   /**
@@ -249,6 +287,7 @@ export class SpecInspector {
       SpecInspector.overlay.classList.add("open");
     });
     drawer.querySelector(".spec-head h2")?.focus();
+    SpecInspector.selectTab("positions");
     SpecInspector.renderPositions();
     SpecInspector.loadFiles();
   }
@@ -363,7 +402,7 @@ export class SpecInspector {
   static trapTab(event) {
     const focusables = [...SpecInspector.drawer.querySelectorAll(
       "a[href], button:not([disabled]), [tabindex]:not([tabindex='-1'])"
-    )];
+    )].filter((element) => !element.closest("[hidden]"));
     if (!focusables.length) {
       return;
     }

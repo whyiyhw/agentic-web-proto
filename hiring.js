@@ -141,8 +141,28 @@ export class Hiring {
   static LOOPBACK_HOSTS = ["localhost", "127.0.0.1", "[::1]"];
 
   /**
+   * Tell whether a URL hostname resolves to the visitor's own machine: localhost, any
+   * *.localhost subdomain, 127.0.0.0/8, 0.0.0.0/8, [::1], [::] or an IPv4-mapped loopback
+   * address (with any trailing DNS dot stripped).
+   *
+   * :param hostname: A URL's hostname, as new URL(text).hostname returns it.
+   * :return: True when the host points at this machine.
+   */
+  static isLoopbackHost(hostname) {
+    const host = String(hostname || "").toLowerCase().replace(/\.+$/, "");
+    if (host === "localhost" || host.endsWith(".localhost")) {
+      return true;
+    }
+    if (/^(?:127|0)(?:\.\d{1,3}){3}$/.test(host)) {
+      return true;
+    }
+    return host === "[::1]" || host === "[::]"
+      || /^\[::ffff:(?:(?:7f[0-9a-f]{2}|[0-9a-f]{1,2}):[0-9a-f]{1,4}|(?:127|0)(?:\.\d{1,3}){3})\]$/.test(host);
+  }
+
+  /**
    * The contractors hired when the page opens. Both were graded by the live interview
-   * (contractor-probe): Review Desk qualified as Reviewer with rules 2026-12-15.4, Rayo
+   * (contractor-probe): Review Desk qualified as Reviewer with rules 2026-12-15.5, Rayo
    * qualified as Recruiter. The hiring board interviews again on load.
    */
   static DEFAULT_HIRES = {
@@ -152,7 +172,7 @@ export class Hiring {
       origin: "https://review.whyiyhw.com",
       bridgeUrl: "https://review.whyiyhw.com/bridge/action-bridge.html",
       tier: "qualified",
-      policyVersion: "2026-12-15.4",
+      policyVersion: "2026-12-15.5",
       interviewedAt: "2026-12-14T18:26:23.982Z",
     },
     recruiter: {
@@ -218,6 +238,7 @@ export class Hiring {
       partners: new Map(),
       blockedThisTurn: [],
       candidates: candidates,
+      recorded: new Map(),
       swappedFrom: null,
     };
   }
@@ -226,9 +247,10 @@ export class Hiring {
    * Bring back what save() kept in this tab, into a fresh state, after checking each
    * part: a contractor must pass recordProblem() as a hire does (a vacant position stays
    * vacant), a budget is a host with a whole number of calls up to the limit, and the
-   * swap's way back is a network URL. Anything else is left at its default. A restored
-   * contractor keeps the tier of its last interview, and the board interviews it again
-   * on load; it is listed as a candidate too, so it can be hired back after a swap.
+   * swap's way back is a checked contractor record. Anything else is left at its default. A
+   * restored contractor keeps the tier of its last interview, and the board interviews it
+   * again on load; it and any swapped-from Reviewer are listed as candidates and kept in
+   * recorded so "Swap back" can restore them before a fresh interview runs.
    *
    * :param state: A state from initialState(), changed in place.
    * :return: The state.
@@ -262,6 +284,7 @@ export class Hiring {
       }
       const contractor = Hiring.contractorRecord(record);
       state.contractors[key] = contractor;
+      state.recorded.set(`${key}::${contractor.networkUrl}`, contractor);
       if (!state.candidates.some((item) => item.networkUrl === contractor.networkUrl)) {
         state.candidates.push({
           networkUrl: contractor.networkUrl, origin: contractor.origin, name: contractor.name,
@@ -276,12 +299,30 @@ export class Hiring {
       }
     }
     for (const [name, partnerOf] of Array.isArray(saved.partners) ? saved.partners : []) {
-      if (typeof name === "string" && host.test(name) && typeof partnerOf === "string" && host.test(partnerOf)) {
+      if (typeof name === "string" && host.test(name) && (partnerOf === null || (typeof partnerOf === "string" && host.test(partnerOf)))) {
         state.partners.set(name, partnerOf);
       }
     }
-    if (typeof saved.swappedFrom === "string" && !Hiring.networkUrlProblem(saved.swappedFrom)) {
-      state.swappedFrom = new URL(saved.swappedFrom).href;
+    const swapRecord = saved.swappedFrom;
+    if (swapRecord && typeof swapRecord === "object") {
+      let problem = "not a record";
+      try {
+        problem = Hiring.recordProblem("reviewer", swapRecord);
+      } catch (error) {
+        problem = error.message;
+      }
+      if (!problem && swapRecord.tier !== "unreachable") {
+        const previous = Hiring.contractorRecord(swapRecord);
+        state.swappedFrom = previous;
+        state.recorded.set(`reviewer::${previous.networkUrl}`, previous);
+        if (!state.candidates.some((item) => item.networkUrl === previous.networkUrl)) {
+          state.candidates.push({
+            networkUrl: previous.networkUrl, origin: previous.origin, name: previous.name,
+            position: "reviewer", tier: previous.tier, interviewedFor: "reviewer", interviewedAt: previous.interviewedAt,
+            source: "restored", addedAt: null,
+          });
+        }
+      }
     }
     return state;
   }
@@ -501,7 +542,7 @@ export class Hiring {
       Hiring.block(host, reason, partnerOf);
       return {ok: false, reason: reason, used: used, limit: limit};
     }
-    if (partnerOf) {
+    if (Hiring.contractorByHost(host) === null && (partnerOf || !Hiring.state.partners.has(host))) {
       Hiring.state.partners.set(host, partnerOf);
     }
     Hiring.state.budgets.set(host, used + 1);
@@ -519,7 +560,7 @@ export class Hiring {
    */
   static block(host, reason, partnerOf = null) {
     const hired = Hiring.contractorByHost(host);
-    if (partnerOf) {
+    if (hired === null && (partnerOf || !Hiring.state.partners.has(host))) {
       Hiring.state.partners.set(host, partnerOf);
     }
     Hiring.state.blockedThisTurn.push({
@@ -557,11 +598,11 @@ export class Hiring {
     } catch (error) {
       return `${JSON.stringify(text)} is not a URL.`;
     }
-    const local = Hiring.LOOPBACK_HOSTS.includes(url.hostname);
+    const local = Hiring.isLoopbackHost(url.hostname);
     if (url.protocol !== "https:" && !(url.protocol === "http:" && local)) {
       return `${url.href} must use https.`;
     }
-    if (local && typeof location !== "undefined" && !Hiring.LOOPBACK_HOSTS.includes(location.hostname)) {
+    if (local && typeof location !== "undefined" && !Hiring.isLoopbackHost(location.hostname)) {
       return `${url.href} is on your own machine. Only a copy of this page running on your machine can interview it.`;
     }
     if (url.username || url.password || url.search || url.hash || String(text).includes("#")) {
@@ -639,6 +680,9 @@ export class Hiring {
    */
   static makeRoom(removed) {
     const held = Object.values(Hiring.state.contractors).filter(Boolean).map((item) => item.networkUrl);
+    if (Hiring.state.swappedFrom) {
+      held.push(Hiring.state.swappedFrom.networkUrl);
+    }
     const busy = [...HiringBoard.pending.keys()].map((key) => key.slice(key.indexOf("::") + 2));
     const index = Hiring.state.candidates.findIndex((item) => item.source !== "default"
       && !held.includes(item.networkUrl) && !busy.includes(item.networkUrl));
@@ -803,6 +847,7 @@ export class HiringBoard {
   static AGENT_TAGS = {
     opc_fleet_assistant: "Triggers the dispatch, after you confirm",
     release_builder: "Writes the card",
+    publisher_agent: "Writes the release note",
   };
 
   /**
@@ -933,10 +978,18 @@ export class HiringBoard {
     const running = HiringBoard.queue.then(() => HiringBoard.runInterview(position, networkUrl)).finally(() => {
       HiringBoard.pending.delete(key);
       HiringBoard.renderPositions();
+      const current = Hiring.contractor("reviewer");
+      if (position === "reviewer" && current !== null && current.networkUrl === networkUrl) {
+        HiringBoard.App?.page?.renderQueue();
+      }
     });
     HiringBoard.queue = running.catch(() => {});
     HiringBoard.pending.set(key, running);
     HiringBoard.renderPositions();
+    const current = Hiring.contractor("reviewer");
+    if (position === "reviewer" && current !== null && current.networkUrl === networkUrl) {
+      HiringBoard.App?.page?.renderQueue();
+    }
     return running;
   }
 
@@ -977,8 +1030,10 @@ export class HiringBoard {
       policyVersion: report.tier === "qualified" && Hiring.POSITIONS[position].signs ? seen.policyVersion : null,
       interviewedAt: new Date().toISOString(),
     };
+    const key = `${position}::${networkUrl}`;
     const result = {report: report, record: record};
-    HiringBoard.results.set(`${position}::${networkUrl}`, result);
+    HiringBoard.results.set(key, result);
+    HiringBoard.pending.delete(key);
     Hiring.recordInterview(networkUrl, position, report.tier, record.interviewedAt);
     const current = Hiring.contractor(position);
     if (current !== null && current.networkUrl === networkUrl) {
@@ -1022,9 +1077,14 @@ export class HiringBoard {
    * :return: {record, live}, or null when nobody interviewed it for this position.
    */
   static hireRecord(position, networkUrl) {
-    const result = HiringBoard.results.get(`${position}::${networkUrl}`);
+    const key = `${position}::${networkUrl}`;
+    const result = HiringBoard.results.get(key);
     if (result) {
       return {record: result.record, live: true};
+    }
+    const restored = Hiring.state.recorded.get(key);
+    if (restored) {
+      return {record: JSON.parse(JSON.stringify(restored)), live: false};
     }
     const listed = Hiring.DEFAULT_CANDIDATES.find((item) => item.networkUrl === networkUrl && item.position === position);
     if (listed) {
@@ -1066,8 +1126,16 @@ export class HiringBoard {
     const problem = HiringBoard.hireProblem(position, networkUrl);
     const found = HiringBoard.hireRecord(position, networkUrl);
     const result = problem ? {ok: false, reason: problem} : Hiring.hire(position, found.record);
+    if (result.ok && position === "reviewer" && networkUrl !== HiringBoard.QUORUMBUS) {
+      Hiring.state.swappedFrom = null;
+      Hiring.save();
+    }
+    const reinterview = result.ok && Hiring.POSITIONS[position].signs && !found.live;
+    if (reinterview) {
+      HiringBoard.interview(position, networkUrl);
+    }
     HiringBoard.say(position, result.ok
-      ? `Hired ${Hiring.label(result.contractor)} as ${Hiring.POSITIONS[position].title}. ${result.note}`
+      ? `Hired ${Hiring.label(result.contractor)} as ${Hiring.POSITIONS[position].title}. ${result.note}${reinterview ? " Interviewing again now…" : ""}`.trim()
       : result.reason);
   }
 
@@ -1095,16 +1163,24 @@ export class HiringBoard {
   static swapQuorumBus() {
     const current = Hiring.contractor("reviewer");
     const back = current !== null && current.networkUrl === HiringBoard.QUORUMBUS;
-    const target = back ? Hiring.state.swappedFrom || Hiring.DEFAULT_HIRES.reviewer.networkUrl : HiringBoard.QUORUMBUS;
+    const backUrl = (Hiring.state.swappedFrom && Hiring.state.swappedFrom.networkUrl) || Hiring.DEFAULT_HIRES.reviewer.networkUrl;
+    const target = back ? backUrl : HiringBoard.QUORUMBUS;
     const problem = HiringBoard.hireProblem("reviewer", target);
-    const result = problem ? {ok: false, reason: problem} : Hiring.hire("reviewer", HiringBoard.hireRecord("reviewer", target).record);
+    const found = problem ? null : HiringBoard.hireRecord("reviewer", target);
+    const result = problem ? {ok: false, reason: problem} : Hiring.hire("reviewer", found.record);
     if (!result.ok) {
       HiringBoard.say("reviewer", result.reason);
       return;
     }
-    // The network URL of the Reviewer that "Swap back" restores, on its latest interview.
-    Hiring.state.swappedFrom = back ? null : current && current.networkUrl;
+    // Keep the replaced Reviewer's checked record so "Swap back" works after a reload
+    // too, and re-interview it on the spot if this visit has not interviewed it yet.
+    Hiring.state.swappedFrom = back ? null : current;
     Hiring.save();
+    if (back && !found.live) {
+      HiringBoard.interview("reviewer", target);
+      HiringBoard.say("reviewer", `Swapped back to ${Hiring.label(result.contractor)} (recorded; interviewing again now…).`);
+      return;
+    }
     HiringBoard.say("reviewer", back
       ? `Swapped back to ${Hiring.label(result.contractor)} (${result.contractor.tier}, interviewed ${HiringBoard.time(result.contractor.interviewedAt)}). ${result.note}`.trim()
       : `Swapped to QuorumBus. ${result.note}`);
@@ -1282,7 +1358,9 @@ export class HiringBoard {
     home.dataset.home = "";
     home.setAttribute("aria-label", `This site, ${location.host}`);
     const origin = el("p", undefined, "org-origin");
-    origin.append(el("span", location.host, "domain-badge"), el("span", "This site: its own agents, on its own origin", "org-origin-note"));
+    const legend = el("span", undefined, "org-legend");
+    legend.append(el("span", "key", "org-tool key"), document.createTextNode(" deciding tool"));
+    origin.append(el("span", location.host, "domain-badge"), el("span", "This site: its own agents, on its own origin", "org-origin-note"), legend);
     home.append(origin, el("div", undefined, "org-nodes"));
     const hired = el("div", undefined, "org-hired");
     for (const position of Object.values(Hiring.POSITIONS)) {
@@ -1348,29 +1426,47 @@ export class HiringBoard {
         node.append(el("span", HiringBoard.AGENT_TAGS[agent.network], "org-tag"));
       }
       const tools = (HiringBoard.agentTools.get(agent.network) || []).filter((name) => name.startsWith("website_"));
-      node.append(HiringBoard.toolList(tools, (name) => name.replace(/^website_/, "")));
+      node.append(HiringBoard.toolList(tools, (name) => name.replace(/^website_/, ""), tools.length > 4));
       nodes.append(node);
     }
   }
 
   /**
-   * Build a list of tool chips, the deciding tools marked.
+   * Build a list of tool chips, the deciding tools marked. When collapseExtra is true,
+   * secondary chips can be collapsed on small viewports behind a toggle button.
    *
    * :param names: The tool names as data-tool values.
    * :param shown: Turns a name into its label.
+   * :param collapseExtra: Whether to add a mobile toggle for non-key chips.
    * :return: The list.
    */
-  static toolList(names, shown) {
+  static toolList(names, shown, collapseExtra = false) {
     const el = HiringBoard.App.element;
     const list = el("ul", undefined, "org-tools");
     list.setAttribute("aria-label", "Tools");
+    let extraCount = 0;
     for (const name of names) {
       const chip = el("li", shown(name), "org-tool");
       chip.dataset.tool = name;
       if (HiringBoard.KEY_TOOLS.includes(name)) {
         chip.classList.add("key");
+      } else if (collapseExtra) {
+        chip.classList.add("org-tool-extra");
+        extraCount += 1;
       }
       list.append(chip);
+    }
+    if (collapseExtra && extraCount > 0) {
+      const item = el("li", undefined, "org-tool-more");
+      const toggle = HiringBoard.App.button(`+${extraCount} tools`, `Show ${extraCount} more tools`, () => {
+        const expanded = list.classList.toggle("tools-expanded");
+        toggle.textContent = expanded ? "Show fewer" : `+${extraCount} tools`;
+        toggle.setAttribute("aria-expanded", String(expanded));
+      });
+      toggle.className = "org-tools-toggle";
+      toggle.setAttribute("aria-expanded", "false");
+      item.append(toggle);
+      list.append(item);
     }
     return list;
   }
@@ -1443,6 +1539,7 @@ export class HiringBoard {
     // regraded on; a contractor hired from an older record says "recorded".
     const found = HiringBoard.results.get(key);
     const result = found && found.record.interviewedAt === contractor.interviewedAt ? found : null;
+    const checking = HiringBoard.pending.has(key) && !result;
     const parts = [];
     const who = el("div", undefined, "org-who");
     // The host first: the browser vouches for it. The name is the network's own claim.
@@ -1450,17 +1547,21 @@ export class HiringBoard {
     if (contractor.name && contractor.name !== new URL(contractor.origin).host) {
       who.append(el("span", `calls itself “${contractor.name}”`, "self-name"));
     }
-    who.append(HiringBoard.tierBadge(contractor.tier));
+    who.append(checking ? el("span", "Checking…", "tier-badge pending") : HiringBoard.tierBadge(contractor.tier));
     parts.push(who);
     let sign = "";
+    let signs = false;
     if (!position.signs) {
       sign = "No sign-off: it only suggests.";
+    } else if (checking) {
+      sign = "Checking this site's bridge before it can sign off…";
     } else if (contractor.tier === "qualified") {
-      sign = `Signs off: this page fetches its verdict straight from its bridge, so no model can change it, and its pass can unlock the dispatch (rules ${contractor.policyVersion}). A pass means the card meets these rules, not that the claim is true.`;
+      signs = true;
+      sign = `Signs off (rules ${contractor.policyVersion}): this page fetches its verdict straight from its bridge, so no model can change it. A pass checks these rules, not that the claim is true.`;
     } else {
       sign = "No sign-off: its verdict cannot be checked by this page, so the dispatch stays locked.";
     }
-    parts.push(el("p", sign, `org-sign ${position.signs && contractor.tier === "qualified" ? "signs" : "no-sign"}`));
+    parts.push(el("p", sign, `org-sign ${signs ? "signs" : "no-sign"}`));
     const shared = result && result.report.sharedActions ? result.report.sharedActions.map((item) => item.name) : [position.action];
     parts.push(HiringBoard.toolList(shared, (name) => name));
     const when = HiringBoard.pending.has(key)
@@ -1503,18 +1604,23 @@ export class HiringBoard {
     const actions = el("div", undefined, "org-actions");
     const again = App.button("Interview", `Interview ${Hiring.label(contractor)} again for ${position.title}`,
       () => HiringBoard.interview(position.key, contractor.networkUrl));
+    again.classList.add("org-neutral");
     again.disabled = HiringBoard.pending.has(key);
-    actions.append(again, App.button("Fire", `Fire ${Hiring.label(contractor)} from ${position.title}`,
-      () => HiringBoard.fireFromBoard(position.key)));
+    const fire = App.button("Fire", `Fire ${Hiring.label(contractor)} from ${position.title}`,
+      () => HiringBoard.fireFromBoard(position.key));
+    fire.classList.add("org-fire");
+    actions.append(again, fire);
     if (position.key === "reviewer") {
       const onQuorum = contractor.networkUrl === HiringBoard.QUORUMBUS;
-      const backUrl = Hiring.state.swappedFrom || Hiring.DEFAULT_HIRES.reviewer.networkUrl;
-      const backRecord = HiringBoard.hireRecord("reviewer", backUrl);
+      const backUrl = (Hiring.state.swappedFrom && Hiring.state.swappedFrom.networkUrl) || Hiring.DEFAULT_HIRES.reviewer.networkUrl;
       const back = new URL(backUrl).host;
-      const swap = App.button(onQuorum ? `Swap back to ${back}` : "Swap to QuorumBus (does not implement opc-release-review/1)",
+      const swap = App.button(onQuorum ? `Swap back to ${back}` : "Swap to QuorumBus",
         onQuorum ? `Swap the Reviewer back to ${back}` : "Swap the Reviewer to QuorumBus, which does not implement opc-release-review/1, to see the dispatch lock",
         HiringBoard.swapQuorumBus);
-      swap.classList.add("org-swap");
+      swap.classList.add("org-swap", "org-neutral");
+      if (!onQuorum) {
+        swap.title = "QuorumBus does not implement opc-release-review/1";
+      }
       actions.append(swap);
     }
     parts.push(actions);
@@ -1563,6 +1669,7 @@ export class HiringBoard {
     const actions = el("div", undefined, "org-actions");
     const interview = App.button("Interview", `Interview ${Hiring.label(candidate)} for ${position.title}`,
       () => HiringBoard.interview(position.key, candidate.networkUrl));
+    interview.classList.add("org-neutral");
     interview.disabled = pending;
     actions.append(interview);
     if (isCurrent) {

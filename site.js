@@ -192,9 +192,10 @@ export class AssistantMount {
     const hired = Hiring.contractorByHost(host);
     let partnerOf = null;
     if (hired === null) {
-      // The newest running call to a hired site is the one whose network asks.
-      const running = [...AssistantMount.calls.values()].reverse();
-      partnerOf = running.find((other) => other !== host && Hiring.contractorByHost(other) !== null) || null;
+      // Only attribute to a hired site when exactly one hired site's call is running;
+      // overlapping calls leave partnerOf null rather than guessing between them.
+      const activeHired = [...new Set([...AssistantMount.calls.values()].filter((other) => other !== host && Hiring.contractorByHost(other) !== null))];
+      partnerOf = activeHired.length === 1 ? activeHired[0] : null;
     }
     if (counted) {
       if (hired !== null) {
@@ -277,6 +278,8 @@ export class AssistantMount {
       who = `${host} (a partner of ${partnerOf}, the hired ${Hiring.POSITIONS[owner.position].title})`;
     } else if (partnerOf !== null) {
       who = `${host} (a partner of ${partnerOf})`;
+    } else if (AssistantMount.calls.size > 0) {
+      who = `${host} (called during a hired site's run)`;
     }
     line.textContent = `${reason}: ${who}. Nothing was sent.`;
     line.hidden = false;
@@ -353,7 +356,7 @@ export class AssistantMount {
     // Readable details also name where the action goes, so the visitor sees the
     // destination and every argument without opening "Technical details".
     if (!details.refusal && Object.keys(details).length) {
-      details = {...details, "Sent to": `${item.origin} (this page)`};
+      details = {...details, "Destination": `${item.origin} (this page)`};
     }
     return {
       ...AssistantMount.DIALOGS[item.action],
@@ -398,6 +401,25 @@ export class AssistantMount {
   }
 
   /**
+   * Split a release card into its Title, Claim and Source parts when it matches the
+   * three-part format, so the verify dialog can show each part on its own row.
+   *
+   * :param card: The card text.
+   * :return: {title, claim, source}, or null when it does not match.
+   */
+  static parseCard(card) {
+    const parts = String(card || "").split(/\s*[|｜]\s*/);
+    if (parts.length !== 3 || !/^Claim:\s*/i.test(parts[1]) || !/^Source:\s*/i.test(parts[2])) {
+      return null;
+    }
+    return {
+      title: parts[0],
+      claim: parts[1].replace(/^Claim:\s*/i, ""),
+      source: parts[2].replace(/^Source:\s*/i, ""),
+    };
+  }
+
+  /**
    * Ask the visitor, in this page's own dialog, before the page sends a release card to
    * the hired Reviewer (App.page.verifyCard). The runtime asks nothing before a write
    * action, and the page's direct call to the Reviewer's bridge passes no consent card,
@@ -409,13 +431,31 @@ export class AssistantMount {
    * :return: A promise of true when the visitor agrees.
    */
   static async confirmVerify(taskId, card, reviewer) {
+    const destination = document.createDocumentFragment();
+    const originPill = document.createElement("span");
+    originPill.className = "dialog-origin-pill";
+    originPill.textContent = reviewer.origin;
+    destination.append(originPill, `, the hired Reviewer (calls itself “${reviewer.name}”)`);
+    const details = {"Destination": destination};
+    const parsed = AssistantMount.parseCard(card);
+    if (parsed) {
+      details["Title"] = parsed.title;
+      details["Claim"] = parsed.claim;
+      if (parsed.source.toLowerCase() === "none") {
+        const nonePill = document.createElement("span");
+        nonePill.className = "dialog-source-none";
+        nonePill.textContent = parsed.source;
+        details["Source"] = nonePill;
+      } else {
+        details["Source"] = parsed.source;
+      }
+    } else {
+      details["Card"] = card;
+    }
+    details["Task"] = taskId;
     const content = {
       ...AssistantMount.DIALOGS.verify_release_card,
-      details: {
-        "Sent to": `${reviewer.origin}, the hired Reviewer (calls itself “${reviewer.name}”)`,
-        "Card": card,
-        "Task": taskId,
-      },
+      details: details,
       exact: `review_release_card on ${reviewer.bridgeUrl} (read)\n${JSON.stringify({card: card}, null, 2)}`,
     };
     const agreed = await new Promise(AssistantMount.openDialog.bind(null, content));
@@ -456,7 +496,11 @@ export class AssistantMount {
         const term = document.createElement("dt");
         term.textContent = label;
         const description = document.createElement("dd");
-        description.textContent = String(value);
+        if (value instanceof Node) {
+          description.append(value);
+        } else {
+          description.textContent = String(value);
+        }
         list.append(term, description);
       }
       dialog.append(list);

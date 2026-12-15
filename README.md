@@ -56,8 +56,8 @@ Before a hire, the page **interviews** the candidate with `contractor-probe.js`:
    runtime's own validation. It reads at most 512 KB of each file and at most 100 tools
    entries in the network, so a huge or dense network cannot stall the page. If any of
    this fails, the candidate is **Unreachable** and cannot be hired. A candidate on the
-   visitor's own machine (`localhost`, `127.0.0.1`, `[::1]`) is refused unless the page
-   itself runs there.
+   visitor's own machine (`localhost`, `*.localhost`, `127.0.0.0/8`, `0.0.0.0/8`, `[::1]`,
+   `[::]`, or IPv4-mapped loopback) is refused unless the page itself runs there.
 2. **Live layer.** It loads the candidate's action bridge in a hidden frame, as the
    runtime does, and asks which actions the bridge really shares with this page's origin.
    Then it applies the runtime's rule for which agents get them, checks the position's
@@ -79,9 +79,9 @@ default hires. What is read back is checked like a hire, keeps the tier of its l
 interview, is bound again and is interviewed again in the background; a verify waits for
 that interview. When the
 page opens, Review Desk (Reviewer) and Rayo (Recruiter) are already hired and are
-interviewed again in the background. The Reviewer box has a one-click "Swap to QuorumBus
-(does not implement opc-release-review/1)", which shows the dispatch gate lock, and
-"Swap back".
+interviewed again in the background. The Reviewer box has a one-click "Swap to QuorumBus"
+button (which shows the dispatch gate lock, since QuorumBus does not implement
+`opc-release-review/1`) and "Swap back".
 
 The Recruiter searches the open agentic web. The front desk passes the network URLs from
 its answer to `add_candidates`, which keeps only valid network URLs and lists them on the
@@ -222,6 +222,13 @@ fail on it. With `--build`, it fails on any other build warning.
   two networks from one host into the two positions makes them draw on the same 3 calls.
   We left it this way because the page cannot tell such networks apart any more reliably
   than the runtime does.
+- **Firing mid-turn does not cancel an in-flight partner run.** The browser runtime has no
+  way to cancel a remote turn once started; firing stops any new consent card from
+  charging or firing calls, while an already-running remote network's downstream calls still
+  go through their own consent card and budget.
+- **Interviews run serially with an 8 s per-layer cap.** One interview has up to four
+  timed stages (about 32 s worst-case if a Reviewer's bridge hangs), so an unusually slow
+  candidate can delay subsequent background interviews on load.
 
 ## The position contracts
 
@@ -374,8 +381,7 @@ provider chosen in the settings (BYOK through Otari).
 
 ## License
 
-This repository's own code is intended to be released under the MIT License; a `LICENSE`
-file will be added when the repository is made public. `runtime/` and the files the build
+This repository's own code is under the MIT License; see `LICENSE`. `runtime/` and the files the build
 writes come from
 [cognizant-ai-labs/agentic-web](https://github.com/cognizant-ai-labs/agentic-web) under
 the Apache License 2.0. These files are adapted from that project (Apache-2.0), as their

@@ -196,10 +196,30 @@ export class ContractorProbe {
   static TIMEOUT_MS = 8000;
 
   /**
-   * Hosts where a partner may use http. Every other host needs https. A page that is
-   * not on one of them may not interview a candidate on one (allowLoopback).
+   * Hosts on the visitor's own machine, where a partner may use http, and which only a
+   * page running on this machine may interview (allowLoopback).
    */
   static LOOPBACK_HOSTS = ["localhost", "127.0.0.1", "[::1]"];
+
+  /**
+   * Tell whether a URL hostname resolves to the visitor's own machine: localhost, any
+   * *.localhost subdomain, 127.0.0.0/8, 0.0.0.0/8, [::1], [::] or an IPv4-mapped loopback
+   * address (with any trailing DNS dot stripped).
+   *
+   * :param hostname: A URL's hostname, as new URL(text).hostname returns it.
+   * :return: True when the host points at this machine.
+   */
+  static isLoopbackHost(hostname) {
+    const host = String(hostname || "").toLowerCase().replace(/\.+$/, "");
+    if (host === "localhost" || host.endsWith(".localhost")) {
+      return true;
+    }
+    if (/^(?:127|0)(?:\.\d{1,3}){3}$/.test(host)) {
+      return true;
+    }
+    return host === "[::1]" || host === "[::]"
+      || /^\[::ffff:(?:(?:7f[0-9a-f]{2}|[0-9a-f]{1,2}):[0-9a-f]{1,4}|(?:127|0)(?:\.\d{1,3}){3})\]$/.test(host);
+  }
 
   /**
    * The most bytes the probe reads of one public file. A network file of megabytes would
@@ -307,7 +327,7 @@ export class ContractorProbe {
       } catch (error) {
         callerHost = "";
       }
-      allowLoopback = typeof document === "undefined" || ContractorProbe.LOOPBACK_HOSTS.includes(callerHost);
+      allowLoopback = typeof document === "undefined" || ContractorProbe.isLoopbackHost(callerHost);
     }
     const report = {
       url: String(networkUrl),
@@ -346,9 +366,9 @@ export class ContractorProbe {
       problem = "not a full http or https URL";
     } else if (url.pathname.endsWith("/") || url.search || url.hash) {
       problem = "must end in the network name, with no \"/\" at the end, no query and no \"#\"";
-    } else if (url.protocol === "http:" && !ContractorProbe.LOOPBACK_HOSTS.includes(url.hostname)) {
+    } else if (url.protocol === "http:" && !ContractorProbe.isLoopbackHost(url.hostname)) {
       problem = "uses http; use https for every host but localhost, 127.0.0.1 and [::1]";
-    } else if (!allowLoopback && ContractorProbe.LOOPBACK_HOSTS.includes(url.hostname)) {
+    } else if (!allowLoopback && ContractorProbe.isLoopbackHost(url.hostname)) {
       problem = "is on the visitor's own machine; only a page that runs on that machine may interview it";
     }
     ContractorProbe.record(report.checks, "url", !problem, t0, problem || "network URL is well formed");
