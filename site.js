@@ -119,8 +119,8 @@ export class AssistantMount {
    * :param items: The actions waiting for confirmation, each with action, origin, effect
    *   and arguments.
    * :return: True when the visitor confirms.
-   * :raises Error: The site's reason, when its own check refuses the action, or when a
-   *   chat form bundles one of this page's DIALOGS actions with other actions.
+   * :raises Error: When a chat form bundles one of this page's DIALOGS actions with
+   *   other actions, so nothing runs.
    */
   static async review(items) {
     let confirmed = false;
@@ -138,20 +138,24 @@ export class AssistantMount {
     // A partner's action can have the same name as one of this page's. It gets the
     // runtime's dialog, which names the partner's origin, and this page's check never runs.
     const own = items.length === 1 && items[0].origin === pageOrigin;
-    // A locked dispatch gate opens no dialog. Returning true lets submit_demo_job run its
-    // own gate check, which changes nothing and tells the agent why; a false here would
-    // reach the agent only as "Customer declined".
-    if (own && items[0].action === "submit_demo_job" && !App.page.dispatchGate().ok) {
-      return true;
-    }
     if (own && Object.hasOwn(AssistantMount.DIALOGS, items[0].action)) {
       const content = AssistantMount.dialogContent(items[0]);
-      if (content.refusal) {
-        // A dialog would offer a button that cannot work. The runtime runs nothing
-        // and gives the agent this reason as an "Error from tool" message.
-        throw new Error(content.refusal);
-      }
-      confirmed = await new Promise(AssistantMount.openDialog.bind(null, content));
+      // The site's own check may already know the call would be refused, such as a
+      // locked dispatch gate. The question still opens first: an irreversible action
+      // must ask before the agent gets any result, a refusal included (§3.1). The
+      // refusal rides along as a readable row, and confirming runs nothing — the
+      // handler refuses again and the agent gets the same reason as the receipt.
+      const askable = content.refusal
+        ? {
+            ...content,
+            refusal: null,
+            details: {
+              "What happens now": `${content.refusal} Confirming runs nothing: the site refuses the call and the agent gets this reason.`,
+              "Arguments": JSON.stringify(items[0].arguments ?? {}),
+            },
+          }
+        : content;
+      confirmed = await new Promise(AssistantMount.openDialog.bind(null, askable));
     } else {
       confirmed = await AssistantMount.defaultReview(items);
     }
